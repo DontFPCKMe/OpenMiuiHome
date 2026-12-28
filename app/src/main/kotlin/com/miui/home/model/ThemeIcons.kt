@@ -27,6 +27,11 @@ import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 
 internal object ThemeIcons {
+    private val iconTheme = File("/data/system/theme/icons")
+
+    // MiuiThemeHelper.isDefaultIcon checks the icon component independently of the wallpaper.
+    val hasCustomIcons get() = iconTheme.exists()
+
     private val builtIn = File("/product/media/theme/miui_mod_icons")
     private val animated = File("/system/media/theme/default/dynamicicons")
     private val generated = File("/data/system/theme/ai_icon")
@@ -80,7 +85,17 @@ internal object ThemeIcons {
         bitmap
     }.getOrNull()
 
+    private fun frameworkIcon(context: Context, info: LauncherActivityInfo): Bitmap? = runCatching {
+        val component = info.componentName
+        val drawable = getIcon?.invoke(null, context, component.packageName, component.className,
+            info.activityInfo.iconResource, info.applicationInfo, false) as? Drawable
+        drawable?.toIconBitmap()
+    }.getOrNull()
+
     fun load(context: Context, info: LauncherActivityInfo, time: LocalDateTime?): Bitmap? {
+        // Let IconCustomizer resolve component, package and fallback artwork under the
+        // active pack's own rules before any stock layers can replace the result.
+        if (hasCustomIcons) return frameworkIcon(context, info)
         val component = info.componentName
         val pkg = component.packageName
         val candidates = listOfNotNull(component.className, pkg, aliases[pkg]).distinct()
@@ -106,12 +121,7 @@ internal object ThemeIcons {
                 return AdaptiveIconDrawable(layers.first(), foreground).toIconBitmap()
             }
         }
-        val themed = runCatching {
-            val drawable = getIcon?.invoke(null, context, pkg, component.className,
-                info.activityInfo.iconResource, info.applicationInfo, false) as? Drawable
-            drawable?.toIconBitmap()
-        }.getOrNull()
-        if (themed != null) return themed
+        frameworkIcon(context, info)?.let { return it }
         for (name in candidates) {
             val file = File(builtIn, "$name.png")
             if (file.isFile) return BitmapFactory.decodeFile(file.path)

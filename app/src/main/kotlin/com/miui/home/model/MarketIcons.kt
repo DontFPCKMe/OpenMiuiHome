@@ -112,7 +112,7 @@ internal class MarketIcons(private val app: HomeApplication) {
             modified = stamp
         }
         val now = System.currentTimeMillis()
-        val current = if (entries.isEmpty() || File("/data/system/theme/icons").exists()) emptyMap()
+        val current = if (entries.isEmpty() || ThemeIcons.hasCustomIcons) emptyMap()
             else entries.filterValues { it.showsIcon(now) && File(directory, it.fileName).isFile }
         if (current != active) {
             app.apps.invalidate()
