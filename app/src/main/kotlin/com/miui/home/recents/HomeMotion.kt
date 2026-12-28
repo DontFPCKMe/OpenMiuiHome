@@ -32,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.core.animation.doOnEnd
+import com.miui.home.model.AppEntry
 import com.miui.home.model.Catalog
 import com.miui.home.model.Workspace
 
@@ -102,6 +103,7 @@ class HomeMotion {
     private class Layer(val token: Any) {
         var taskId = -1
         var itemId by mutableStateOf<Long?>(null)
+        var entry by mutableStateOf<AppEntry?>(null)
         var widget by mutableStateOf<WidgetSnapshot?>(null)
         var amount by mutableFloatStateOf(0f)
         var task by mutableStateOf(false)
@@ -168,6 +170,7 @@ class HomeMotion {
         val layer = layer(token)
         layer.taskId = taskId
         layer.itemId = target?.itemId
+        layer.entry = target?.entry
         layer.widget = if (pkg == null || task) null else target?.widget
         layer.pkg = pkg
         layer.pose = pose
@@ -332,7 +335,8 @@ class HomeMotion {
                 key(layer.token) { WidgetOverlay(layer, widget) }
                 continue
             }
-            val entry = layer.pkg?.let(catalog::first) ?: continue
+            val pkg = layer.pkg ?: continue
+            val entry = layer.entry ?: catalog.first(pkg) ?: continue
             key(layer.token) {
                 val apps = LocalContext.current.home.apps
                 val time = remember(entry) { LocalDateTime.now() }

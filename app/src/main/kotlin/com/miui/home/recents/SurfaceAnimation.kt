@@ -10,7 +10,6 @@ import android.view.SurfaceControl
 import androidx.compose.ui.geometry.Offset
 import com.miui.home.BuildConfig
 import com.miui.home.HomeApplication
-import com.miui.home.launcher.WidgetSnapshot
 import com.miui.home.ui.surfaceIcon
 import java.lang.reflect.Proxy
 import java.time.LocalDateTime
@@ -258,11 +257,12 @@ internal class SurfaceAnimation private constructor(
 
         fun create(
             app: HomeApplication, pkg: String, window: SurfaceControl, parent: SurfaceControl,
-            bounds: Rect, transaction: SurfaceControl.Transaction, widget: WidgetSnapshot? = null,
+            bounds: Rect, transaction: SurfaceControl.Transaction, target: HomeTransitions.IconTarget?,
         ): SurfaceAnimation? {
             val binding = api ?: return null
+            val widget = target?.widget
             val bitmap = if (widget != null) widget.image ?: return null else {
-                val entry = app.catalog.value.first(pkg) ?: return null
+                val entry = target?.entry ?: app.catalog.value.first(pkg) ?: return null
                 app.apps.cachedIcon(entry, LocalDateTime.now()) ?: return null
             }
             val side = minOf(bounds.width(), bounds.height())

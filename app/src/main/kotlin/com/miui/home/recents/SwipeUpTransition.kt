@@ -1164,7 +1164,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val pkg = packageName ?: return false
             val bounds = icon ?: return false
             val tx = transaction ?: return false
-            val animation = flight ?: SurfaceAnimation.create(app, pkg, window, home, bounds, tx, anchor?.widget) ?: return false
+            val animation = flight ?: SurfaceAnimation.create(app, pkg, window, home, bounds, tx, anchor) ?: return false
             flight = animation
             val item = anchor
             val id = taskId

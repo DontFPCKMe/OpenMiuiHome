@@ -265,7 +265,7 @@ class Interactions internal constructor(
             val rect = AndroidRect(slot.left.roundToInt(), slot.top.roundToInt(), slot.right.roundToInt(), slot.bottom.roundToInt())
             val originX = scene.scrollPixels
             val originY = zone?.offset?.toInt() ?: 0
-            val target = HomeTransitions.IconTarget(rect, item.id, root.inDock || zone != null) {
+            val target = HomeTransitions.IconTarget(rect, item.id, root.inDock || zone != null, entry = entry) {
                 when {
                     zone != null -> Offset(0f, (originY - zone.offset.toInt()).toFloat())
                     root.inDock -> Offset.Zero

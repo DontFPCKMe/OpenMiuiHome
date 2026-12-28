@@ -9,6 +9,7 @@ import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.Rect
 import android.icu.text.AlphabeticIndex
 import android.graphics.drawable.Drawable
@@ -45,6 +46,7 @@ data class AppEntry(
     val packageName get() = key.packageName
     val user get() = info.user
     val userId get() = info.applicationInfo.uid / 100000
+    val isDualApp get() = userId == 999
     val category get() = info.applicationInfo.category
     val categoryKey = key.component.flattenToString() + "#" + userId
 
@@ -281,24 +283,41 @@ class AppCatalog(private val context: Context) {
     fun cachedIcon(entry: AppEntry, time: LocalDateTime?): Bitmap? =
         icons[cacheKey(entry, time, marketIcons.lookup(entry.packageName), iconBackground)]
 
+    // PackageManager may stamp a badge directly into a mutable BitmapDrawable.
+    // Never pass it the primary profile's cached pixels.
+    internal fun badgeIcon(bitmap: Bitmap, user: UserHandle): Bitmap {
+        val image = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        image.density = context.resources.displayMetrics.densityDpi
+        val base = BitmapDrawable(context.resources, image)
+        val result = context.packageManager.getUserBadgedIcon(base, user)
+        if (result === base) return image
+        if (result is BitmapDrawable) return result.bitmap
+        val output = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+        result.setBounds(0, 0, image.width, image.height)
+        result.draw(Canvas(output))
+        return output
+    }
+
     suspend fun icon(entry: AppEntry, time: LocalDateTime?): Bitmap? = withContext(iconDispatcher) {
         val rule = marketIcons.lookup(entry.packageName)
         val background = iconBackground
         val key = cacheKey(entry, time, rule, background)
         icons[key] ?: runCatching {
-            if (entry.user == Process.myUserHandle()) {
-                val market = rule?.let { marketIcons.bitmap(it, entry.info) }
-                val mono = if (background != 0 && market == null) ThemeIcons.monochrome(context, entry.info, background) else null
-                (market ?: mono ?: ThemeIcons.load(context, entry.info, time))?.let {
-                    icons.put(key, it)
-                    return@withContext it
-                }
-            }
+            val owner = Process.myUserHandle()
+            val clone = entry.isDualApp && entry.user != owner
+            val primary = if (clone) context.home.catalog.value.find(AppKey(entry.key.component, serial(owner))) else null
             val density = context.resources.displayMetrics.densityDpi
-            val drawable = if (entry.user == Process.myUserHandle()) {
-                entry.info.getIcon(density)
-            } else entry.info.getBadgedIcon(density)
-            drawable.toIconBitmap().also { icons.put(key, it) }
+            val image = if (clone || entry.user == owner) {
+                val source = primary ?: entry
+                val themed = primary?.let { cachedIcon(it, time) }
+                    ?: rule?.let { marketIcons.bitmap(it, source.info) }
+                    ?: if (background != 0) ThemeIcons.monochrome(context, source.info, background) else null
+                val base = themed ?: ThemeIcons.load(context, source.info, time) ?: source.info.getIcon(density).toIconBitmap()
+                if (clone) runCatching { badgeIcon(base, entry.user) }
+                    .getOrElse { entry.info.getBadgedIcon(density).toIconBitmap() }
+                else base
+            } else entry.info.getBadgedIcon(density).toIconBitmap()
+            image.also { icons.put(key, it) }
         }.getOrNull()
     }
 

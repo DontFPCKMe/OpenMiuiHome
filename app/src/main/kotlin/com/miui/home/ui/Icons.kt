@@ -237,7 +237,11 @@ fun AppIcon(
         val revision by ThemeIcons.largeIconRevision.collectAsStateWithLifecycle()
         val loaded by produceState<ThemeIcons.LargeArtwork?>(null, entry, mode, shape, revision, large.attributes["product_id"]) {
             value = withContext(Dispatchers.IO) {
-                runCatching { ThemeIcons.largeIcon(context, entry, mode, shape) }.getOrNull()
+                runCatching {
+                    ThemeIcons.largeIcon(context, entry, mode, shape)?.let { art ->
+                        if (entry.isDualApp) art.copy(image = assets.badgeIcon(art.image, entry.user)) else art
+                    }
+                }.getOrNull()
             }
         }
         loaded
@@ -248,7 +252,7 @@ fun AppIcon(
         if (entry != null && item?.icon == null && large == null) assets.cachedIcon(entry, now) else null
     }
     val bitmap = artwork?.image ?: cached ?: produceState<Bitmap?>(null, entry, item?.icon, item?.intent, minute, market, background) {
-        val bytes = item?.icon
+        val bytes = item?.icon?.takeUnless { entry?.isDualApp == true && item.type == ItemType.APP }
         value = when {
             bytes != null && bytes.isNotEmpty() -> withContext(Dispatchers.IO) {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -463,7 +467,7 @@ internal fun folderPreview(folder: Item, children: List<Item>, catalog: Catalog,
     val ranks by app.folderPredictions.ranks.collectAsStateWithLifecycle()
     return remember(folder.id, children, ranks, catalog) {
         folderPreviewOrder(folder.id, children, ranks) { item ->
-            item.packageName()?.let { PredictionKey(it, catalog.resolve(item)?.userId == 999) }
+            item.packageName()?.let { PredictionKey(it, catalog.resolve(item)?.isDualApp == true) }
         }
     }
 }

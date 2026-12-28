@@ -28,6 +28,7 @@ import com.miui.home.BuildConfig
 import com.miui.home.HomeApplication
 import com.miui.home.launcher.Launcher
 import com.miui.home.launcher.WidgetSnapshot
+import com.miui.home.model.AppEntry
 import kotlin.math.roundToInt
 
 class HomeTransitions(private val app: HomeApplication) {
@@ -38,6 +39,7 @@ class HomeTransitions(private val app: HomeApplication) {
         val itemId: Long,
         val aboveDock: Boolean,
         val widget: WidgetSnapshot? = null,
+        val entry: AppEntry? = null,
         val movement: () -> Offset,
     ) {
         fun translated(pose: WindowPose, inverse: Boolean = false, rotation: WindowRotation? = null): WindowPose {
