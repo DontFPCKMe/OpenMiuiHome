@@ -26,6 +26,7 @@ internal class AssistantOverlay(launcher: Launcher) :
     val overlap: Boolean
         get() = launcher.resources.configuration.smallestScreenWidthDp >= 600 && !launcher.isInMultiWindowMode && hasHinge
     private var scrolling = false
+    private var pendingSettle = false
 
     override fun onCall(method: String?, extras: Bundle?) = launcher.assistantWidgets.call(method, extras)
     override fun onInvoke(method: String?, extras: Bundle?) = launcher.assistantWidgets.invoke(method, extras)
@@ -43,6 +44,12 @@ internal class AssistantOverlay(launcher: Launcher) :
             else -> 0f
         }
         active = if (active) this.progress > .60f else this.progress >= .70f
+        if (finished && pendingSettle && !scrolling) {
+            pendingSettle = false
+            // A reversed opening can settle closed without hiding the assistant window.
+            // Flag zero resets its window alpha and releases the status bar region.
+            if (this.progress == 0f) send { closeOverlay(0) }
+        }
     }
 
     fun setBlur(mode: Int) {
@@ -67,6 +74,7 @@ internal class AssistantOverlay(launcher: Launcher) :
         send {
             this.startScroll()
             scrolling = true
+            pendingSettle = true
         }
         return scrolling
     }
@@ -84,6 +92,7 @@ internal class AssistantOverlay(launcher: Launcher) :
     override fun reset() {
         blurMode = Blur.NONE
         scrolling = false
+        pendingSettle = false
         progress = 0f
         active = false
     }
