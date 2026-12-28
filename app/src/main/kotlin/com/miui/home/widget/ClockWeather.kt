@@ -131,7 +131,8 @@ private fun readWeather(context: Context, cityId: String?): Weather? {
 fun currentWeather(cityId: String? = null): Weather? {
     val context = LocalContext.current
     val refresh = observeWidgetData(remember { listOf(Uri.parse("content://weather")) })
-    val weather by produceState<Weather?>(null, context, refresh, cityId) {
+    val locales = LocalConfiguration.current.locales
+    val weather by produceState<Weather?>(null, context, refresh, cityId, locales) {
         if (refresh > 0) delay(240)
         while (true) {
             value = withContext(Dispatchers.IO) { readWeather(context, cityId) } ?: value
@@ -166,6 +167,10 @@ fun currentTime(): LocalDateTime {
 
 private fun lunarDate(context: Context): String {
     val lunar = ChineseCalendar()
+    val locale = context.resources.configuration.locales[0]
+    if (locale.language != "zh") {
+        return android.icu.text.DateFormat.getInstanceForSkeleton(lunar, "MMMMd", locale).format(lunar.time)
+    }
     val day = lunar.get(ChineseCalendar.DAY_OF_MONTH)
     val month = context.getString(R.string.lunar_months)[lunar.get(ChineseCalendar.MONTH)]
     val prefix = context.getString(R.string.lunar_prefix)
@@ -241,9 +246,9 @@ private fun lineValue(id: Int, now: LocalDateTime, weather: Weather?, use24Hour:
     val locale = LocalConfiguration.current.locales[0]
     fun formatted(pattern: String) = now.format(DateTimeFormatter.ofPattern(pattern, locale))
     return when (id) {
-        100 -> formatted(if (locale.language == "zh") "M月d日 E" else "EEE, MMM d")
+        100 -> formatted(android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMEd"))
         101 -> lunarDate(context)
-        201, 203 -> formatted("M/d")
+        201, 203 -> formatted(android.text.format.DateFormat.getBestDateTimePattern(locale, "Md"))
         202, 210 -> formatted("EEEE")
         204 -> formatted("E d")
         205 -> formatted("d")
@@ -251,8 +256,9 @@ private fun lineValue(id: Int, now: LocalDateTime, weather: Weather?, use24Hour:
         300, 301 -> formatted(if (use24Hour) "HH:mm" else "h:mm")
         302, 304 -> formatted(if (use24Hour) "HH" else "hh")
         303, 305 -> formatted("mm")
-        400 -> listOfNotNull(weather?.temperature?.plus("°"), weather?.description).joinToString(" ").ifBlank { "--°" }
-        401 -> "AQI " + (weather?.airIndex?.ifBlank { null } ?: "--")
+        400 -> if (weather == null) stringResource(R.string.weather_temperature, "--")
+            else stringResource(R.string.weather_current, weather.temperature, weather.description)
+        401 -> stringResource(R.string.weather_aqi, weather?.airIndex?.ifBlank { null } ?: "--")
         404 -> {
             val sky = weather?.sky
             val millis = now.toLocalTime().toNanoOfDay() / 1_000_000L
@@ -266,8 +272,10 @@ private fun lineValue(id: Int, now: LocalDateTime, weather: Weather?, use24Hour:
         407 -> weather?.wind?.ifBlank { null } ?: "--"
         408 -> stringResource(R.string.clock_humidity, weather?.humidity?.ifBlank { null } ?: "--")
         500, 504 -> healthProgress(id, now)
-        else -> if (locale.language == "zh") formatted("M月d日E") + " " + lunarDate(context)
-            else formatted("EEE, MMM d")
+        else -> {
+            val date = formatted(android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMEd"))
+            if (locale.language == "zh") stringResource(R.string.clock_calendar, date, lunarDate(context)) else date
+        }
     }
 }
 
@@ -279,7 +287,7 @@ private fun DualClock(now: LocalDateTime, style: ClockStyle, family: FontFamily,
     val ink = LocalHomeInk.current
     val local = now.atZone(zone)
     val timeFormat = DateTimeFormatter.ofPattern(if (style.use24Hour) "HH:mm" else "h:mm", locale)
-    val dateFormat = DateTimeFormatter.ofPattern(if (locale.language == "zh") "M月d日 E" else "MMM d EEE", locale)
+    val dateFormat = DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMEd"), locale)
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         for (place in listOf(zone, other)) {
             val instant = local.withZoneSameInstant(place)
@@ -316,9 +324,9 @@ internal fun SimpleClock(now: LocalDateTime, weather: Weather?, modifier: Modifi
             val daylight = sky == null || millis in sky.rise..sky.set
             val side = with(density) { (34f * unit).toDp() }
             Box(Modifier.size(side, with(density) { (48f * unit).toDp() }), contentAlignment = Alignment.Center) {
-                if (daylight && weather.description.contains("晴")) {
+                if (daylight && weather.type == 0) {
                     Canvas(Modifier.size(side)) { drawCircle(Color(0xFFFFC532)) }
-                } else WeatherGlyph(weather.description, side)
+                } else WeatherGlyph(weather.type, side)
             }
             Text(stringResource(R.string.simple_temperature, weather.description, weather.temperature),
                 fontSize = font(15f), lineHeight = font(20f), color = ink, maxLines = 1)
@@ -363,7 +371,7 @@ fun ClassicClock(
                     maxLines = 1, modifier = Modifier.clockTarget(headlinePackage(component), open))
                 if (weather != null && component in setOf(0, 11, 100, 101, 103)) {
                     Row(Modifier.clockTarget("com.miui.weather2", open), verticalAlignment = Alignment.CenterVertically) {
-                        Text(" · ", color = ink, fontSize = label)
+                        Text(stringResource(R.string.clock_separator), color = ink, fontSize = label)
                         val sky = weather.sky
                         val millis = now.toLocalTime().toNanoOfDay() / 1_000_000L
                         val daylight = sky == null || millis in sky.rise..sky.set
@@ -375,8 +383,8 @@ fun ClassicClock(
                         val icon = symbol
                         val side = (20 * scale).dp
                         if (icon != null) Image(icon.asImageBitmap(), null, Modifier.size(side))
-                        else WeatherGlyph(weather.description, side, ink = ink)
-                        Text("${weather.temperature}°", color = ink, fontSize = label)
+                        else WeatherGlyph(weather.type, side, ink = ink)
+                        Text(stringResource(R.string.weather_temperature, weather.temperature), color = ink, fontSize = label)
                     }
                 }
             }
@@ -387,14 +395,14 @@ fun ClassicClock(
 }
 
 @Composable
-private fun WeatherGlyph(description: String, side: Dp, modifier: Modifier = Modifier, ink: Color? = null) {
+private fun WeatherGlyph(type: Int, side: Dp, modifier: Modifier = Modifier, ink: Color? = null) {
     Canvas(modifier.size(side)) {
         val w = size.width
-        val cloudy = !description.contains("晴")
+        val cloudy = type != 0
         val center = if (cloudy) Offset(w * .65f, w * .36f) else this.center
         val sun = ink ?: Color(0xFFFFC532)
         val cloud = ink ?: Color(0xFFF2F6FF)
-        if (!description.contains("雨")) {
+        if (type !in 3..12 && type != 25) {
             drawCircle(sun, .2f * w, center)
             repeat(8) {
                 rotate(45f * it, center) {
@@ -431,20 +439,20 @@ fun WeatherCard(weather: Weather?, modifier: Modifier = Modifier) {
             Column(Modifier.fillMaxSize()) {
                 Text(weather?.city?.ifEmpty { null } ?: stringResource(R.string.weather),
                     fontSize = font(.091f), color = Color.White, maxLines = 1)
-                Text((weather?.temperature ?: "--") + "°", fontSize = font(.275f),
+                Text(stringResource(R.string.weather_temperature, weather?.temperature ?: "--"), fontSize = font(.275f),
                     lineHeight = font(.30f), color = Color.White, maxLines = 1)
                 Spacer(Modifier.weight(1f))
                 if (weather != null) {
-                    Text(listOf(weather.description, weather.air).filter { it.isNotBlank() }.joinToString(" "),
+                    Text(stringResource(R.string.weather_summary, weather.description, weather.air).trim(),
                         fontSize = font(.087f), color = Color.White, maxLines = 1)
                     if (weather.high.isNotBlank() && weather.low.isNotBlank()) {
-                        Text("${weather.high}°/${weather.low}°", fontSize = font(.085f), color = Color.White)
+                        Text(stringResource(R.string.weather_range, weather.high, weather.low), fontSize = font(.085f), color = Color.White)
                     }
                 }
             }
             if (style?.icon != null) {
                 Image(style.icon.asImageBitmap(), null, Modifier.align(Alignment.TopEnd).size(side * .15f))
-            } else WeatherGlyph(weather?.description.orEmpty(), side * .14f, modifier = Modifier.align(Alignment.TopEnd))
+            } else WeatherGlyph(weather?.type ?: -1, side * .14f, modifier = Modifier.align(Alignment.TopEnd))
         }
     }
 }

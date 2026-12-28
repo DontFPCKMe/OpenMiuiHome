@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -158,6 +160,12 @@ internal fun StylePreviews(
 
 @Composable
 private fun Miniature(key: String, option: String, backOnRight: Boolean, modifier: Modifier) {
+    val locale = LocalConfiguration.current.locales[0]
+    val use24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+    val previewTime = remember(locale, use24Hour) {
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (use24Hour) "Hm" else "hm")
+        java.time.LocalTime.of(14, 32).format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
+    }
     val gradient = remember { Brush.verticalGradient(listOf(Color(0xFF4170FF), Color(0xFF5ABAFF))) }
     val paint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -175,7 +183,7 @@ private fun Miniature(key: String, option: String, backOnRight: Boolean, modifie
         withTransform({ scale(factor, factor, Offset.Zero) }) {
             when (key) {
                 Preference.RECENTS -> recentStyle(option)
-                else -> miniatureHome(key, option, paint, gesture?.value ?: 0f, backOnRight)
+                else -> miniatureHome(key, option, paint, gesture?.value ?: 0f, backOnRight, previewTime)
             }
         }
     }
@@ -264,7 +272,9 @@ private fun DrawScope.recentStyle(style: String) {
     }
 }
 
-private fun DrawScope.miniatureHome(key: String, option: String, paint: Paint, progress: Float, backOnRight: Boolean) {
+private fun DrawScope.miniatureHome(
+    key: String, option: String, paint: Paint, progress: Float, backOnRight: Boolean, previewTime: String,
+) {
     val search = key == Preference.SEARCH
     val navigation = key == NAVIGATION
     val simple = option == "elderlyMan"
@@ -277,7 +287,7 @@ private fun DrawScope.miniatureHome(key: String, option: String, paint: Paint, p
     val step = (100f - 2f * start - side) / (columns - 1)
     paint.textSize = if (navigation) 21f else 20f
     paint.alpha = if (search) 65 else 255
-    drawContext.canvas.nativeCanvas.drawText("2:32", 50f, if (compact) 42f else 35f, paint)
+    drawContext.canvas.nativeCanvas.drawText(previewTime, 50f, if (compact) 42f else 35f, paint)
     if (!simple) {
         tile(start, top, 33.5f, 33.5f, 6f, opacity)
         tile(100f - 33.5f - start, top, 33.5f, 33.5f, 6f, opacity)

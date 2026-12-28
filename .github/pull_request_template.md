@@ -24,6 +24,8 @@
 
 ## 其他验证
 
+- [ ] 用户可见文案统一使用 i18n 资源，无硬编码或拼接译文。新增或修改的资源已核对译文和格式参数。
+
 <!-- Give concise results for the default path and affected device configurations. For optional features also check off, on, off again and a cold start. -->
 <!-- Include interrupt/reverse cases and performance evidence for animation changes. Redact personal data from any attachment. -->
 

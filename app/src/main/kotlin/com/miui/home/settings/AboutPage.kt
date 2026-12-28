@@ -105,6 +105,7 @@ internal fun AboutPage(tablet: Boolean, back: () -> Unit, open: (String) -> Unit
     val side = if (tablet) with(density) { settingsExtraPadding(window.width.toDp(), window.height.toDp()) } else 0.dp
     val name = stringResource(R.string.project_name)
     val version = stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+    val description = stringResource(R.string.about_description, name, version)
     var headerHeight by remember { mutableIntStateOf(0) }
     val gap = 218.dp
     val gapPx = with(density) { gap.roundToPx() }
@@ -159,7 +160,7 @@ internal fun AboutPage(tablet: Boolean, back: () -> Unit, open: (String) -> Unit
             ) {
                 item {
                     Spacer(Modifier.fillMaxWidth().height(with(density) { headerHeight.toDp() } + gap)
-                        .semantics { contentDescription = "$name, $version" })
+                        .semantics { contentDescription = description })
                 }
                 item {
                     Column(Modifier.fillParentMaxHeight().fillMaxWidth()) {

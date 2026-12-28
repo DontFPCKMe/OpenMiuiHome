@@ -141,6 +141,11 @@ internal class SystemMaml private constructor(
     private val setConfig = rootClass.getMethod("setMamlViewConfig", configClass)
     private val resize = rootClass.getMethod("setResizeRadio", Float::class.javaPrimitiveType)
     private val load = rootClass.getMethod("load")
+    private val loadLanguage by lazy {
+        runCatching {
+            type("LanguageHelper").getMethod("load", Locale::class.java, resourceClass, type("data.Variables"))
+        }.getOrNull()
+    }
     private val keep = rootClass.getMethod("setKeepResource", Boolean::class.javaPrimitiveType)
     private val finish = rootClass.getMethod("selfFinish")
     private val pause = viewClass.getMethod("onPause")
@@ -294,7 +299,9 @@ internal class SystemMaml private constructor(
                     val path = File(info.sourceDir).canonicalFile
                     if (!path.isFile || path.canWrite()) return@runCatching null
                     val loader = DelegateLastClassLoader(path.path, context.classLoader)
-                    val moduleResources = context.packageManager.getResourcesForApplication(info)
+                    // The one-argument overload can pin the initial configuration. The
+                    // calendar formatter retains this context across language changes.
+                    val moduleResources = context.packageManager.getResourcesForApplication(info, null)
                     // DateTimeVariableUpdater and the material engine read resources
                     // compiled into their own module, even from worker threads.
                     val runtime = object : ContextWrapper(context.applicationContext) {
@@ -315,11 +322,16 @@ internal class SystemMaml private constructor(
     /** Prepare the resource tree off the main thread before creating its Android view. */
     fun prepare(context: Context, item: Item, size: IntSize, scale: Float): Host? {
         val file = item.mamlResource(context) ?: return null
+        val locale = context.resources.configuration.locales[0]
+        val widgetLocale: Locale
         val fields = ZipFile(file).use { archive ->
             if (archive.getEntry("manifest.xml") == null) return null
+            widgetLocale = locale.mamlLocales().firstOrNull {
+                archive.getEntry("strings/strings_$it.xml") != null
+            } ?: locale
             val entry = archive.getEntry("var_config.xml")
             if (entry == null || entry.size !in 1..1_048_576) emptyList()
-            else archive.getInputStream(entry).use { ThemeScene.options(it.readBytes(), Locale.getDefault()) }
+            else archive.getInputStream(entry).use { ThemeScene.options(it.readBytes(), locale) }
         }
         val settings = item.mamlConfig(context)
         val configFile = settings.takeIf { item.gadget == null && it.length() in 1..262144 }
@@ -338,13 +350,21 @@ internal class SystemMaml private constructor(
         configClass.getField("viewHeight").setInt(config, size.height)
         configClass.getField("resizeScale").setFloat(config, scale)
         val resource = resources.newInstance(zip.newInstance(file.path, null))
-        val root = constructor.newInstance(screen.newInstance(runtimeContext, resource))
+        val screenContext = screen.newInstance(runtimeContext, resource)
+        val root = constructor.newInstance(screenContext)
         val host = Host(root, options, configFile, values, emptyList())
         var ready = false
         try {
             setConfig.invoke(root, config)
             resize.invoke(root, scale)
             if (load.invoke(root) != true) return null
+            // The vendor engine reads its own package configuration during load.
+            // Resolve the host's archive locale before the first tick evaluates date expressions.
+            if (widgetLocale != runtimeContext.resources.configuration.locales[0]) {
+                runCatching {
+                    loadLanguage?.invoke(null, widgetLocale, resource, contextClass.getField("mVariables").get(screenContext))
+                }.onFailure { Log.w(TAG, "Cannot load localized widget strings", it) }
+            }
             keep.invoke(root, true)
             ready = true
             return host
@@ -569,7 +589,7 @@ internal fun SystemMamlWidget(
         val radius = corner ?: workspaceRadius(item, maxWidth, maxHeight)
         val radiusPx = radius.value * ui.geometry.density * ui.geometry.density / ui.geometry.unit
         key(item.id, item.widgetId, item.intent, item.mamlLocalId, item.attributes["product_id"], pixels, config,
-            scale, radiusPx, preview, clockRevision, revision) {
+            scale, radiusPx, preview, clockRevision, revision, config.locales) {
             var host by remember { mutableStateOf<SystemMaml.Host?>(null) }
             var loading by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) {

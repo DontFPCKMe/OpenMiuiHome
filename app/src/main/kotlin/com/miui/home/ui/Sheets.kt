@@ -113,7 +113,7 @@ fun settingLabel(key: String, value: String): String {
         "desktop" -> R.string.classic
         "drawer" -> R.string.drawer
         "elderlyMan" -> R.string.simple
-        "off" -> R.string.close
+        "off" -> R.string.setting_off
         "all" -> R.string.all_no_word
         "widget_only" -> R.string.widget_no_word
         "global_search", "pull_down_global_search" -> R.string.global_search

@@ -111,7 +111,7 @@ internal fun MemoryGadget(ui: Interactions, item: Item, modifier: Modifier) {
         }
     }
     val title = itemTitle(item)
-    val label = "${percent.value.toInt()}%"
+    val label = stringResource(R.string.usage_percent, percent.value.toInt())
     val metrics = ui.geometry
     val size = (metrics.icon / metrics.density).dp
     Column(modifier.semantics(mergeDescendants = true) { contentDescription = title }.pressScale(::clear),

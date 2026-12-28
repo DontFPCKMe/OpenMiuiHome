@@ -31,6 +31,12 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import org.xmlpull.v1.XmlPullParser
 
+// Android may include a script (zh_CN_#Hans) while MAML packs use zh_CN.
+internal fun Locale.mamlLocales(): List<Locale> {
+    val regional = Locale.Builder().setLanguage(language).setRegion(country).build()
+    return listOf(this, regional, Locale.forLanguageTag(language)).distinct()
+}
+
 private data class ThemeNode(
     val kind: String,
     val attributes: Map<String, String>,
@@ -787,9 +793,12 @@ internal class ThemeScene private constructor(
 
         internal fun options(bytes: ByteArray, locale: Locale): List<ThemeOption> {
             val root = parse(bytes) ?: return emptyList()
+            val locales = locale.mamlLocales().map { it.toString() }
             fun ThemeNode.localized(key: String): String {
-                val language = children.firstOrNull { it.kind == "Language" && it["locale"] == locale.toString() }
-                return language?.get(key)?.takeIf { it.isNotEmpty() } ?: this[key].orEmpty()
+                return locales.firstNotNullOfOrNull { name ->
+                    children.firstOrNull { it.kind == "Language" && it["locale"] == name }
+                        ?.get(key)?.takeIf { it.isNotEmpty() }
+                } ?: this[key].orEmpty()
             }
             return buildList {
                 for (field in root.children) {
@@ -848,9 +857,10 @@ internal class ThemeScene private constructor(
             var bytes = 0
             var root: ThemeNode? = null
             var settings = emptyList<ThemeOption>()
-            var localized = false
             val locale = Locale.getDefault()
-            val localFiles = setOf("strings/strings_$locale.xml", "strings/strings_${locale.language}.xml")
+            // MAML selects one strings file by locale, independent of ZIP entry order.
+            val localFiles = locale.mamlLocales().map { "strings/strings_$it.xml" } + "strings/strings.xml"
+            var priority = localFiles.size
             ZipInputStream(input.buffered()).use { archive ->
                 while (bytes < 32 * 1024 * 1024) {
                     val entry = archive.nextEntry ?: break
@@ -862,16 +872,17 @@ internal class ThemeScene private constructor(
                     when {
                         name == "manifest.xml" -> root = parse(data)
                         name == "var_config.xml" -> settings = runCatching { options(data, locale) }.getOrDefault(emptyList())
-                        name in localFiles || !localized && name == "strings/strings.xml" -> {
+                        name in localFiles && localFiles.indexOf(name) < priority -> {
                             val xml = data.decodeToString()
                             if ("<!DOCTYPE" in xml) continue
+                            strings.clear()
+                            priority = localFiles.indexOf(name)
                             val reader = Xml.newPullParser().apply { setInput(xml.reader()) }
                             while (reader.next() != XmlPullParser.END_DOCUMENT) {
                                 if (reader.eventType != XmlPullParser.START_TAG || reader.name != "string") continue
                                 val key = reader.getAttributeValue(null, "name") ?: continue
                                 strings[key] = readString(reader)
                             }
-                            if (name in localFiles) localized = true
                         }
                         name.substringAfterLast('.') in setOf("ttf", "otf") -> fonts[name] = data
                         name.substringAfterLast('.') in setOf("png", "webp", "jpg") -> images[name] = data

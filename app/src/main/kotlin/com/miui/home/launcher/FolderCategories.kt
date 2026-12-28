@@ -2,6 +2,7 @@ package com.miui.home.launcher
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Resources
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ApplicationInfo
@@ -39,10 +40,27 @@ private val folderCategories = mapOf(
     209 to R.string.app_category_vr,
 )
 
-internal fun Context.categoryFolderLabel(key: String): Int? {
-    if (key == "quick_app") return R.string.quick_app
-    if (!key.startsWith("app_category_")) return null
-    return folderCategories.values.firstOrNull { resources.getResourceEntryName(it) == key }
+internal fun Resources.folderTitle(title: String): String {
+    if (title.isBlank()) return getString(R.string.folder)
+    if (!title.startsWith("com.miui.home:")) return title
+    val key = title.substringAfter('/')
+    val label = when (key) {
+        "new_default_folder_title_tools" -> R.string.folder_system
+        "default_folder_title_tools" -> R.string.tools
+        "default_folder_title_pc_apps" -> R.string.folder_pc_apps
+        "default_folder_title_game" -> R.string.games
+        "default_folder_title_other_apps" -> R.string.folder_other_apps
+        "default_folder_title_hot" -> R.string.folder_popular
+        "default_folder_title_recommend" -> R.string.folder_recommended
+        "default_folder_title_security" -> R.string.folder_security
+        "default_folder_title_services" -> R.string.folder_services
+        "default_folder_title_amazon_apps" -> R.string.folder_amazon
+        "default_folder_title_meitu" -> R.string.folder_meitu
+        "default_folder_title_microsoft" -> R.string.folder_microsoft
+        "quick_app" -> R.string.quick_app
+        else -> folderCategories.values.firstOrNull { getResourceEntryName(it) == key } ?: R.string.folder
+    }
+    return getString(label)
 }
 
 private const val DEFAULT_FOLDER = "com.miui.home:string/folder_name"

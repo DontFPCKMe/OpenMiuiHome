@@ -85,8 +85,9 @@ internal fun SystemDateTimeTile(
         val revision = observeWidgetData(remember { listOf(Settings.System.getUriFor(Settings.System.TIME_12_24)) })
         remember(revision, locale) { android.text.format.DateFormat.is24HourFormat(context) }
     } else false
-    val stamp = remember(date, weekday, locale) {
-        date.format(DateTimeFormatter.ofPattern("MM/dd", locale)) + " " + weekday
+    val stamp = remember(date, locale) {
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "MMddE")
+        date.format(DateTimeFormatter.ofPattern(pattern, locale))
     }
     val formatter = remember(use24Hour, locale) { DateTimeFormatter.ofPattern(if (use24Hour) "H:mm" else "h:mm", locale) }
     val time = remember(now, formatter) { now.format(formatter) }

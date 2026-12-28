@@ -201,7 +201,7 @@ private fun WidgetDetails(ui: Interactions, entry: AppEntry, state: HomeState) {
                         .size((width / display.density).dp, (height / display.density).dp)
                         .clip(RoundedRectangle(22.dp)))
                 }
-                Text("$label  $columns × $rows", Modifier.padding(top = 12.dp),
+                Text(stringResource(R.string.widget_dimensions, label, columns, rows), Modifier.padding(top = 12.dp),
                     fontSize = 15.sp, color = colors.onSurface)
             }
         }

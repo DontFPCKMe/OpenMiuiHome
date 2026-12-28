@@ -428,7 +428,7 @@ fun CustomizeItem(ui: Interactions, item: Item, catalog: Catalog) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     SizeButtons(columns, grid.columns) { columns = it }
-                    Text("×", fontSize = 20.sp, color = colors.onSurface)
+                    Text(stringResource(R.string.size_separator), fontSize = 20.sp, color = colors.onSurface)
                     SizeButtons(rows, grid.rows) { rows = it }
                 }
             }
@@ -495,8 +495,8 @@ private fun LargeIconSettings(ui: Interactions, item: Item, entry: AppEntry) {
 @Composable
 private fun SizeButtons(value: Int, max: Int, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("−", Modifier.clickable(enabled = value > 1) { onChange(value - 1) }.padding(14.dp), fontSize = 24.sp)
+        Text(stringResource(R.string.size_decrease), Modifier.clickable(enabled = value > 1) { onChange(value - 1) }.padding(14.dp), fontSize = 24.sp)
         Text(value.toString(), fontSize = 18.sp)
-        Text("+", Modifier.clickable(enabled = value < max) { onChange(value + 1) }.padding(14.dp), fontSize = 24.sp)
+        Text(stringResource(R.string.size_increase), Modifier.clickable(enabled = value < max) { onChange(value + 1) }.padding(14.dp), fontSize = 24.sp)
     }
 }

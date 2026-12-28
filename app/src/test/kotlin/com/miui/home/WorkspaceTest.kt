@@ -69,6 +69,8 @@ import com.miui.home.widget.DeliveryData
 import com.miui.home.widget.Suggestion
 import com.miui.home.widget.Keyframe
 import com.miui.home.widget.interpolate
+import com.miui.home.widget.mamlLocales
+import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.random.Random
@@ -604,6 +606,16 @@ class WorkspaceTest {
         assertEquals(phone, data.grid)
         assertEquals(Cell(1, 3, 6), data.entries.single().cell)
         assertEquals(listOf("android.settings"), data.entries.single().packages)
+    }
+
+    @Test
+    fun widgetLocalesPreferRegionalStringsBeforeLanguageFallback() {
+        val simplified = Locale.forLanguageTag("zh-Hans-CN")
+        val traditional = Locale.forLanguageTag("zh-Hant-TW")
+        assertEquals(listOf(simplified, Locale.CHINA, Locale.CHINESE), simplified.mamlLocales())
+        assertEquals(listOf(traditional, Locale.TAIWAN, Locale.CHINESE), traditional.mamlLocales())
+        assertEquals(listOf(Locale.US, Locale.ENGLISH), Locale.US.mamlLocales())
+        assertEquals(listOf(Locale.JAPANESE), Locale.JAPANESE.mamlLocales())
     }
 
     @Test

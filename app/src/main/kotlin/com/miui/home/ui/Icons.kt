@@ -64,7 +64,8 @@ import com.miui.home.launcher.ToggleImage
 import com.miui.home.launcher.toggleId
 import com.miui.home.home
 import com.miui.home.model.AppEntry
-import com.miui.home.launcher.categoryFolderLabel
+import com.miui.home.launcher.folderTitle
+import androidx.compose.ui.platform.LocalResources
 import com.miui.home.model.PredictionKey
 import com.miui.home.model.folderPreviewOrder
 import com.miui.home.model.predicts
@@ -91,23 +92,7 @@ import top.yukonga.miuix.kmp.symbol.Symbol
 @Composable
 fun itemTitle(item: Item, entry: AppEntry? = null): String {
     return when {
-        item.isFolder && item.title.startsWith("com.miui.home:string/") -> stringResource(when (item.title.substringAfter('/')) {
-            "new_default_folder_title_tools" -> R.string.folder_system
-            "default_folder_title_tools" -> R.string.tools
-            "default_folder_title_pc_apps" -> R.string.folder_pc_apps
-            "default_folder_title_game" -> R.string.games
-            "default_folder_title_other_apps" -> R.string.folder_other_apps
-            "default_folder_title_hot" -> R.string.folder_popular
-            "default_folder_title_recommend" -> R.string.folder_recommended
-            "default_folder_title_security" -> R.string.folder_security
-            "default_folder_title_services" -> R.string.folder_services
-            "default_folder_title_amazon_apps" -> R.string.folder_amazon
-            "default_folder_title_meitu" -> R.string.folder_meitu
-            "default_folder_title_microsoft" -> R.string.folder_microsoft
-            else -> LocalContext.current.categoryFolderLabel(item.title.substringAfter('/')) ?: R.string.folder
-        })
-        item.isFolder && (item.title.isBlank() || item.title.startsWith("com.miui.home:")) -> stringResource(R.string.folder)
-        item.isFolder -> item.title
+        item.isFolder -> LocalResources.current.folderTitle(item.title)
         item.isStack -> stringResource(R.string.widget_stack)
         item.isClock() -> stringResource(R.string.clock)
         item.gadget == Gadget.Clear -> stringResource(R.string.gadget_clear)

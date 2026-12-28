@@ -23,6 +23,7 @@ import android.view.WindowManager
 import androidx.compose.ui.unit.IntSize
 import com.miui.home.HomeApplication
 import com.miui.home.R
+import com.miui.home.launcher.folderTitle
 import com.miui.home.model.HOTSEAT
 import com.miui.home.model.HomeState
 import com.miui.home.model.Item
@@ -106,7 +107,9 @@ class DesktopPreview(private val app: HomeApplication) {
         val canvas = Canvas(target)
         fun clock(y: Float) {
             paint.textSize = density * 19
-            canvas.drawText(now.format(DateTimeFormatter.ofPattern("M月d日 E")), area.width() / 2f, y + 25 * density, paint)
+            val locale = app.resources.configuration.locales[0]
+            val datePattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMEd")
+            canvas.drawText(now.format(DateTimeFormatter.ofPattern(datePattern, locale)), area.width() / 2f, y + 25 * density, paint)
             val style = ClockStyle.read(app)
             val previous = paint.typeface
             paint.typeface = style.typeface ?: previous
@@ -166,8 +169,7 @@ class DesktopPreview(private val app: HomeApplication) {
                 }
                 if (showLabel) {
                     val title = when {
-                        item.isFolder -> if (item.title.endsWith("title_tools")) app.getString(R.string.tools)
-                            else item.title.takeUnless { it.startsWith("com.miui.home:") || it.isBlank() } ?: app.getString(R.string.folder)
+                        item.isFolder -> app.resources.folderTitle(item.title)
                         item.isWeather() -> app.getString(R.string.weather)
                         else -> item.label ?: entry?.title ?: item.title
                     }
