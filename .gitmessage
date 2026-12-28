@@ -1,0 +1,14 @@
+
+# type(scope): short English imperative summary
+# Use a lowercase verb, one scope, and no trailing period.
+# fix(folders): keep the drag active when the folder closes
+# feat(ios): render settings with Glasmio
+#
+# Explain the previous behavior and why this change belongs in this scope.
+# For parity work, identify the reference version and method.
+# For extensions, describe the host boundary, default and fallback.
+# State how the default HyperOS path was verified before the extension.
+# Mention meaningful migration details when relevant.
+#
+# Refs: #123
+# BREAKING CHANGE: describe the impact and migration path
