@@ -46,7 +46,6 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.miui.home.launcher.badgeKey
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.IntOffset
@@ -86,7 +85,6 @@ fun AppDrawer(ui: Interactions, state: HomeState, catalog: Catalog, search: Bool
 
 @Composable
 private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, search: Boolean) {
-    val context = LocalContext.current
     val visible = ui.showingDrawer || search
     val appearance = state.get(Preference.DRAWER_COLOR)
     val automatic = appearance == "system"
@@ -197,7 +195,13 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
         val count = if (state.enabled(Preference.BADGES)) badges[badgeKey(entry.packageName, entry.key.profile)] ?: 0 else 0
         DrawerIcon(entry, ui, ink, count, downloads[entry.packageName]?.percent, entry.key in newApps, ::launch)
     }
-    if (visible) SystemBarColor(context, light)
+    if (visible) {
+        val drawerInk = LocalDrawerBarInk.current
+        DisposableEffect(drawerInk, light) {
+            drawerInk.value = light
+            onDispose { drawerInk.value = null }
+        }
+    }
     val metrics = ui.geometry
     val rowHeight = (metrics.rowHeight / metrics.unit).dp
     val pins = if (ui.tablet && !ui.workOnly) ui.home.mirror.pins.collectAsStateWithLifecycle().value else emptyList()

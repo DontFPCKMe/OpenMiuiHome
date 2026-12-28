@@ -2,8 +2,7 @@ package com.miui.home.ui
 
 import android.app.Activity
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
+import android.view.WindowManager
 import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.Context
@@ -21,7 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,6 +73,7 @@ internal val LocalGlassBackdrop = staticCompositionLocalOf<LayerBackdrop?> { nul
 internal val LocalWorkspaceMaterial = staticCompositionLocalOf { WidgetMaterial.Glass }
 internal val LocalPanelBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 val LocalHomeInk = staticCompositionLocalOf { Color.White }
+internal val LocalDrawerBarInk = staticCompositionLocalOf<MutableState<Boolean?>> { error("Missing HomeTheme") }
 
 private fun WallpaperManager.usesDarkText(): Boolean = runCatching {
     val hints = getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.colorHints ?: 0
@@ -87,7 +89,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
         mutableStateOf(if (wallpaper) manager.usesDarkText() else !dark)
     }
     if (wallpaper) {
-        DisposableEffect(manager) {
+        DisposableEffect(manager, dark) {
             val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
                 if (which and WallpaperManager.FLAG_SYSTEM != 0 && colors != null) {
                     systemDarkText = colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
@@ -100,10 +102,14 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
     val contrast = if (wallpaper) context.home.wallpaperPalette.colors.collectAsStateWithLifecycle().value else null
     val darkText = contrast?.darkText ?: systemDarkText
     val status = contrast?.statusBar(LocalConfiguration.current, darkText) ?: darkText
-    SystemBarColor(context, darkText, status)
+    val drawerInk = remember { mutableStateOf<Boolean?>(null) }
+    SystemBarColor(context, drawerInk.value ?: darkText, drawerInk.value ?: status)
     val palette = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }
     MiuixTheme(colors = palette) {
-        CompositionLocalProvider(LocalHomeInk provides if (darkText) Color.Black else Color.White) {
+        CompositionLocalProvider(
+            LocalHomeInk provides if (darkText) Color.Black else Color.White,
+            LocalDrawerBarInk provides drawerInk,
+        ) {
             if (wallpaper) {
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperImage = wallpaperSample(fullSize = true)
@@ -146,17 +152,24 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
     }
 }
 
-/** AndroidX otherwise draws a separate contrast protection behind the three buttons. */
+/** Keep edge-to-edge geometry without a configuration listener that resets wallpaper ink. */
+@Suppress("DEPRECATION")
 internal fun ComponentActivity.enableWallpaperEdges() {
-    val transparent = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-    enableEdgeToEdge(statusBarStyle = transparent, navigationBarStyle = transparent)
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    window.attributes = window.attributes.apply {
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
+    window.statusBarColor = android.graphics.Color.TRANSPARENT
+    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+    window.isStatusBarContrastEnforced = false
     window.isNavigationBarContrastEnforced = false
 }
 
 @Composable
-fun SystemBarColor(context: Context, darkText: Boolean, darkStatusText: Boolean = darkText) {
-    SideEffect {
-        val window = (context as? Activity)?.window ?: return@SideEffect
+private fun SystemBarColor(context: Context, darkText: Boolean, darkStatusText: Boolean) {
+    val window = (context as? Activity)?.window ?: return
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(window, focused, darkText, darkStatusText) {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = darkStatusText
             isAppearanceLightNavigationBars = darkText

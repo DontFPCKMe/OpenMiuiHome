@@ -18,6 +18,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import android.util.Log
 import com.miui.home.HomeApplication
+import com.miui.home.model.foldableDevice
 import com.miui.miwallpaper.IMiuiWallpaperManagerCallback
 import com.miui.miwallpaper.IMiuiWallpaperManagerService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,7 @@ internal data class WallpaperContrast(
 ) {
     fun statusBar(configuration: Configuration, fallback: Boolean): Boolean {
         val name = when {
+            !foldableDevice -> "status_bar_rect"
             configuration.smallestScreenWidthDp < 600 -> "status_bar_rect_small_screen"
             configuration.orientation == Configuration.ORIENTATION_LANDSCAPE -> "status_bar_rect_landscape"
             else -> "status_bar_rect"
@@ -85,9 +87,9 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
             }
         }
 
-        override fun onPartColorComputeComplete(colors: MutableMap<Any?, Any?>?, palette: MutableMap<Any?, Any?>?, which: Int) {
+        override fun onPartColorComputeComplete(palette: MutableMap<Any?, Any?>?, modes: MutableMap<Any?, Any?>?, which: Int) {
             if (which and WallpaperManager.FLAG_SYSTEM == 0) return
-            val areas = statusModes(colors)
+            val areas = statusModes(modes)
             if (areas.isNotEmpty()) app.scope.launch { contrast.value = contrast.value.copy(regions = areas) }
         }
 
