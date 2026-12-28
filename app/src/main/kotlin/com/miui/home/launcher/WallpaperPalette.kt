@@ -8,9 +8,13 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import com.miui.home.HomeApplication
 import com.miui.miwallpaper.IMiuiWallpaperManagerCallback
@@ -23,6 +27,7 @@ import org.json.JSONObject
 internal data class WallpaperContrast(
     val darkText: Boolean? = null,
     val regions: Map<String, Int> = emptyMap(),
+    val blurred: Boolean = false,
 ) {
     fun statusBar(configuration: Configuration, fallback: Boolean): Boolean {
         val name = when {
@@ -40,6 +45,14 @@ internal data class WallpaperContrast(
 
 /** A single wallpaper service connection supplies HOME and the public palette provider. */
 internal class WallpaperPalette(private val app: HomeApplication) : ServiceConnection {
+    private val effectKey = "wallpaper_effect_type_${WallpaperManager.FLAG_SYSTEM}"
+    private fun blurEffectSelected() = Settings.Secure.getInt(app.contentResolver, effectKey, 0) == 3
+    private var observingEffects = false
+    private val effectObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            app.scope.launch { refresh() }
+        }
+    }
     private val uri = Uri.parse("content://com.miui.launcher.wallpaper.palette")
     private val contrast = MutableStateFlow(WallpaperContrast())
     val colors = contrast.asStateFlow()
@@ -60,12 +73,19 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
             if (areas.isNotEmpty()) app.scope.launch { contrast.value = contrast.value.copy(regions = areas) }
         }
 
-        override fun onWallpaperFirstFrameRendered(which: Int) = Unit
+        override fun onWallpaperFirstFrameRendered(which: Int) {
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) app.scope.launch { refresh() }
+        }
         override fun onDrawFrameEnd() = Unit
     }
 
     fun start() {
         if (bound) return
+        if (!observingEffects) {
+            app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(effectKey), false, effectObserver)
+            observingEffects = true
+            contrast.value = contrast.value.copy(blurred = blurEffectSelected())
+        }
         val intent = Intent("android.service.wallpaper.WallPaperControllerService").setPackage("com.miui.miwallpaper")
         bound = runCatching { app.bindService(intent, this, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
     }
@@ -84,7 +104,7 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
 
     override fun onServiceDisconnected(name: ComponentName) {
         service = null
-        contrast.value = WallpaperContrast()
+        contrast.value = WallpaperContrast(blurred = blurEffectSelected())
     }
 
     override fun onBindingDied(name: ComponentName) {
@@ -108,8 +128,14 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
     }
 
     fun refresh(changed: WallpaperColors? = null) {
-        val controller = service ?: return
+        val selected = blurEffectSelected()
+        val controller = service
+        if (controller == null) {
+            contrast.value = contrast.value.copy(blurred = selected)
+            return
+        }
         val system = WallpaperManager.FLAG_SYSTEM
+        val blurred = selected || runCatching { controller.blurState(system) }.getOrDefault(false)
         val hints = runCatching {
             if (controller.isMiuiWallpaperComponentUsing(system)) {
                 (changed ?: controller.getMiuiWallpaperColors(system))?.colorHints
@@ -120,6 +146,7 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
             contrast.value = WallpaperContrast(
                 darkText = hints?.let { it and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0 },
                 regions = statusModes(regions),
+                blurred = blurred,
             )
         }
     }

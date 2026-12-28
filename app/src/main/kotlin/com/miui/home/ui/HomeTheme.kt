@@ -114,6 +114,8 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
                         if (sampled != null && image != null) {
                             Spacer(Modifier.fillMaxSize().layerBackdrop(sampled))
+                        }
+                        if (image != null && contrast?.blurred != true) {
                             // Remote transitions can reparent the wallpaper a frame before the task.
                             // Keep the same sample behind Home through the compositor handoff.
                             val motion = context.home.transitions.motion

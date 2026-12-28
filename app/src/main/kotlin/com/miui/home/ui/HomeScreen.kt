@@ -482,6 +482,10 @@ private fun WorkspaceSurface(
     }
 
     val wallpaper = LocalGlassBackdrop.current
+    val wallpaperState by ui.home.wallpaperPalette.colors.collectAsStateWithLifecycle()
+    // The wallpaper service keeps texBlur at 76 for its blur effect. Scene
+    // animations only own the additional blur above this resting level.
+    val restingBlur = if (activity.primary && wallpaperState.blurred) 76f / metrics.density else 0f
     var nativeBlur by remember { mutableStateOf(sceneBlurSupported) }
     val sceneBlur = nativeBlur && activity.primary && overlay?.active != true && wallpaper != null &&
         !ui.home.wallpaperMotion.scrolling
@@ -489,14 +493,14 @@ private fun WorkspaceSurface(
     val folderFallback = { if (folderFilter) 0f else folderMotion.backdrop }
     val wallpaperRadius = {
         val menu = if (ui.menuAnchor != null) 18f else 46f
-        maxOf(60f * maxOf(folderFallback(), stackBlur()), menu * menuEffect(),
-            if (sceneBlur) 0f else 42f * backgroundBlur())
+        val overlayBlur = maxOf(60f * maxOf(folderFallback(), stackBlur()), menu * menuEffect())
+        maxOf(restingBlur, overlayBlur, if (sceneBlur) 0f else 42f * backgroundBlur())
     }
     if (wallpaper != null && !ui.home.wallpaperMotion.scrolling) {
         WallpaperSample(wallpaper, wallpaperRadius, { folderFilter && folderMotion.backdrop > 0f }) {
             ui.home.wallpaperMotion.scale
         }
-    } else if (blur || stackPanel != null) {
+    } else if (restingBlur > 0f || blur || stackPanel != null) {
         WallpaperBlurLayer(0.dp, Modifier.fillMaxSize(), wallpaperRadius)
     }
     val iconSize = (metrics.icon / metrics.density).dp
