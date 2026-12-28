@@ -27,6 +27,7 @@ class BackNavigation(private val resources: Resources) {
     private var callback: Any? = null
     private var fromRight = false
     private var startX = 0f
+    private var startY = 0f
     private var width = 1f
     private var linear = 1f
     private var factor = 0f
@@ -37,6 +38,7 @@ class BackNavigation(private val resources: Resources) {
         if (destination != null) finish(false)
         fromRight = right
         startX = x
+        startY = y
         width = displayWidth.coerceAtLeast(1).toFloat()
         linear = if (linearThreshold == 0) width else resources.getDimension(linearThreshold).coerceIn(0f, width)
         factor = if (progressFactor == 0) .2f else resources.getFloat(progressFactor).coerceIn(0f, 1f)
@@ -95,6 +97,12 @@ class BackNavigation(private val resources: Resources) {
         var delivered = false
         try {
             if (target != null) {
+                if (!invoke && !cancelled.get()) {
+                    // BackProgressAnimator reuses the last event's touch point
+                    // on every return frame, including the frame at zero.
+                    runCatching { progress.invoke(target, event(startX, startY, 0f, false)) }
+                        .onFailure { Log.d(TAG, "Back target detached during cancellation") }
+                }
                 val method = if (invoke) "onBackInvoked" else "onBackCancelled"
                 callbackType.getMethod(method).invoke(target)
                 delivered = invoke
