@@ -83,10 +83,12 @@ internal fun surfaceParameters(
 internal class SurfaceAnimation private constructor(
     private val api: Api,
     private val window: SurfaceControl,
-    private val icon: SurfaceControl,
-    private val width: Int,
-    private val height: Int,
+    private val layer: IconSurface,
 ) {
+    private val icon get() = layer.icon
+    private val width get() = layer.width
+    private val height get() = layer.height
+
     private class Api {
         val callback = Class.forName("android.view.OnSFAnimationHomeCallback")
         private val type = SurfaceControl.Transaction::class.java
@@ -235,8 +237,7 @@ internal class SurfaceAnimation private constructor(
         if (released) return
         released = true
         stop(tx)
-        if (icon.isValid) tx.setVisibility(icon, false).reparent(icon, null)
-        icon.release()
+        layer.release(tx)
     }
 
     companion object {
@@ -260,13 +261,42 @@ internal class SurfaceAnimation private constructor(
             bounds: Rect, transaction: SurfaceControl.Transaction, target: HomeTransitions.IconTarget?,
         ): SurfaceAnimation? {
             val binding = api ?: return null
+            if (!window.isValid) return null
+            val layer = IconSurface.create(app, pkg, parent, bounds, transaction, target) ?: return null
+            return SurfaceAnimation(binding, window, layer)
+        }
+    }
+}
+
+/** The Home leash shares the task's transition root. Fixed rotation is below it. */
+internal class IconSurface private constructor(val icon: SurfaceControl, val width: Int, val height: Int) {
+    private val geometry by lazy { WindowSurface(Rect(0, 0, width, height)) }
+
+    fun rotate(tx: SurfaceControl.Transaction, pose: WindowPose, turn: WindowRotation) {
+        val visible = pose.alpha < .4f
+        tx.setVisibility(icon, visible)
+        if (!visible) return
+        val local = if (turn.landscapeRoot) pose else turn.toHome(pose)
+        geometry.place(tx, icon, local.copy(alpha = 1f), centered = true)
+    }
+
+    fun release(tx: SurfaceControl.Transaction?) {
+        if (icon.isValid) tx?.setVisibility(icon, false)?.reparent(icon, null)
+        icon.release()
+    }
+
+    companion object {
+        fun create(
+            app: HomeApplication, pkg: String, parent: SurfaceControl, bounds: Rect,
+            transaction: SurfaceControl.Transaction, target: HomeTransitions.IconTarget?,
+        ): IconSurface? {
             val widget = target?.widget
             val bitmap = if (widget != null) widget.image ?: return null else {
                 val entry = target?.entry ?: app.catalog.value.first(pkg) ?: return null
                 app.apps.cachedIcon(entry, LocalDateTime.now()) ?: return null
             }
             val side = minOf(bounds.width(), bounds.height())
-            if (side <= 0 || !window.isValid || !parent.isValid) return null
+            if (side <= 0 || !parent.isValid) return null
             val width = if (widget != null) bitmap.width else side
             val height = if (widget != null) bitmap.height else side
             var layer: SurfaceControl? = null
@@ -283,11 +313,11 @@ internal class SurfaceAnimation private constructor(
                         .setHidden(true).setParent(parent).build()
                     layer = icon
                     transaction.setBuffer(icon, it).setLayer(icon, Int.MAX_VALUE)
-                    SurfaceAnimation(binding, window, icon, width, height)
+                    IconSurface(icon, width, height)
                 }
             }.onFailure {
                 layer?.release()
-                Log.w(TAG, "Cannot prepare icon surface", it)
+                Log.w("HomeSurface", "Cannot prepare icon surface", it)
             }.getOrNull()
         }
     }

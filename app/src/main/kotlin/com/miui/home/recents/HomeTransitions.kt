@@ -428,6 +428,7 @@ class HomeTransitions(private val app: HomeApplication) {
         private var desktop: Target? = null
         private var surface: WindowSurface? = null
         private var rotation: WindowRotation? = null
+        private var rotatingIcon: IconSurface? = null
         private var transaction: SurfaceControl.Transaction? = null
         private var iconTarget: WindowPose? = null
         private var destinationIcon: IconTarget? = null
@@ -491,6 +492,9 @@ class HomeTransitions(private val app: HomeApplication) {
                 if (!opening && icon != null && statusTarget == null) iconTarget = finish
                 val area = RectF()
                 val visibleIcon = if (statusTarget == null && home != null && !fromTask && icon != null) pkg else null
+                if (turn != null && visibleIcon != null && home != null && icon != null) {
+                    rotatingIcon = IconSurface.create(app, visibleIcon, home.leash, icon, initial, anchor)
+                }
                 val status = statusTarget
                 if (status?.island == true) {
                     status.exchange = IslandTransition(app, status, destination, leash, null, animator, null) { finish() }
@@ -507,7 +511,9 @@ class HomeTransitions(private val app: HomeApplication) {
                     }
                     history.record(pose, shade)
                     status?.exchange?.sample(area, pose.radius, pose.alpha)
-                    motion.window(this, taskId, visibleIcon, turn?.toHome(pose) ?: pose, shade, fromTask, target = anchor)
+                    if (turn != null) rotatingIcon?.rotate(frameTx, pose, turn)
+                    motion.window(this, taskId, visibleIcon, turn?.toHome(pose) ?: pose, shade, fromTask,
+                        surfaceIcon = rotatingIcon != null, target = anchor)
                     frameTx.apply()
                 }
                 animator.duration = (spring.duration * 1000f * speed).toLong()
@@ -604,6 +610,7 @@ class HomeTransitions(private val app: HomeApplication) {
             animator.removeAllListeners()
             animator.removeAllUpdateListeners()
             animator.cancel()
+            rotatingIcon?.release(transaction)
             if (!retainIcon) motion.clear(this)
             app.systemUi.finishReturn(statusTarget)
             handler.removeCallbacks(timeout)

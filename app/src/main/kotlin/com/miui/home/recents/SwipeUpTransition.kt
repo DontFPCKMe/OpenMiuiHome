@@ -288,6 +288,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private var history = WindowHistory()
         private var motionKey = Any()
         private var flight: SurfaceAnimation? = null
+        private var rotatingIcon: IconSurface? = null
         private var parked = false
         private val animating get() = finishAnimation != null || flight?.running == true
         private var fromTask = false
@@ -597,8 +598,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             // Freeze now. Waiting until the UI draw to stop SF would advance
             // the old window past the frame handed to the workspace.
             if (compositor) tx.apply()
-            flight?.release(tx)
-            flight = null
+            releaseFlight(tx)
             leash?.takeIf { it.isValid }?.let { tx.setVisibility(it, false) }
             val homeFrame = rotation?.toHome(frame) ?: frame
             val local = if (compositor) homeFrame.pose else anchor?.translated(homeFrame.pose, inverse = true) ?: homeFrame.pose
@@ -641,8 +641,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (syncWithWorkspace && statusTarget != null) return
             val tx = SurfaceControl.Transaction()
             stopAnimator(tx)
-            flight?.release(tx)
-            flight = null
+            releaseFlight(tx)
             leash?.takeIf { it.isValid }?.let { tx.setVisibility(it, false) }
             if (app.transitions.returning === this) app.transitions.returning = null
             if (!syncWithWorkspace) {
@@ -1147,6 +1146,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         main.postDelayed({
                             if (finishAnimation === animation && destination == goal) complete(goal)
                         }, 150L)
+                    } else if (goal == Destination.HOME && rotatingIcon != null) {
+                        finishReturn(syncWithWorkspace = true)
                     } else complete(goal)
                 }
             })
@@ -1162,12 +1163,16 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             speed: Float,
         ): Boolean {
             // SfAnimDelegate.canUseSfMode uses the local driver for rotation.
-            if (rotation != null || split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
+            if (split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
             val window = leash ?: return false
             val home = desktop ?: return false
             val pkg = packageName ?: return false
             val bounds = icon ?: return false
             val tx = transaction ?: return false
+            if (rotation != null) {
+                if (rotatingIcon == null) rotatingIcon = IconSurface.create(app, pkg, home, bounds, tx, anchor)
+                return false
+            }
             val animation = flight ?: SurfaceAnimation.create(app, pkg, window, home, bounds, tx, anchor) ?: return false
             flight = animation
             val item = anchor
@@ -1202,8 +1207,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
         }
 
-        private fun releaseFlight() {
-            val tx = transaction ?: return
+        private fun releaseFlight(tx: SurfaceControl.Transaction? = transaction) {
+            if (tx == null) return
+            rotatingIcon?.release(tx)
+            rotatingIcon = null
             flight?.release(tx)
             flight = null
         }
@@ -1261,9 +1268,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                             (destination == Destination.HOME || resuming || alpha < 1f)
                         val iconPose = if (animateIcon) rotation?.toHome(pose) ?: pose else pose
                         app.transitions.motion.window(motionKey, taskId, if (animateIcon) packageName else null, iconPose,
-                            blur, fromTask, surfaceIcon = flight != null, target = anchor)
+                            blur, fromTask, surfaceIcon = flight != null || rotatingIcon != null, target = anchor)
                     }
                 }
+                rotation?.let { rotatingIcon?.rotate(tx, pose, it) }
                 val iconLayer = flight
                 if (iconLayer != null) iconLayer.drag(tx, pose)
                 val islandLayer = (exchange?.elementSurface ?: element)?.takeIf { it.isValid }
