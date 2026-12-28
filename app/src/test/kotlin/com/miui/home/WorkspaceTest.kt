@@ -60,6 +60,7 @@ import com.miui.home.recents.PadDockPull
 import com.miui.home.ui.tabletIconPixels
 import com.miui.home.ui.tabletWidgetScale
 import com.miui.home.recents.backPull
+import com.miui.home.recents.predictiveBackProgress
 import com.miui.home.recents.shouldCommitBack
 import com.miui.home.widget.MamlExpression
 import com.miui.home.widget.MamlSize
@@ -1384,6 +1385,11 @@ class WorkspaceTest {
         assertFalse(shouldCommitBack(145f, 3.25f, 160))
         assertTrue(shouldCommitBack(145f, 3.25f, 60))
         assertTrue(shouldCommitBack(180f, 3.25f, 400))
+        assertEquals(0f, predictiveBackProgress(-15f, 1200f, 1200f, .2f), .0001f)
+        assertEquals(.2f, predictiveBackProgress(240f, 1200f, 1200f, .2f), .0001f)
+        assertEquals(400f / 520f, predictiveBackProgress(400f, 1000f, 400f, .2f), .0001f)
+        assertEquals(700f / 760f, predictiveBackProgress(700f, 1000f, 400f, .2f), .0001f)
+        assertEquals(1f, predictiveBackProgress(1200f, 1000f, 400f, .2f), .0001f)
         assertEquals(1f, swipeTaskScale(0f), .0001f)
         assertEquals(.7f, swipeTaskScale(.25f), .0001f)
         assertEquals(.4f, swipeTaskScale(.5f), .0001f)

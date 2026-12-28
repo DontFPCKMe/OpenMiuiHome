@@ -1,5 +1,6 @@
 package com.miui.home.recents
 
+import android.content.res.Resources
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -7,7 +8,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A single predictive-back session, from the edge crossing touch slop until up or cancel. */
-class BackNavigation {
+class BackNavigation(private val resources: Resources) {
     private val adapterType = Class.forName("android.window.BackAnimationAdapter")
     private val observerType = Class.forName("android.os.RemoteCallback")
     private val listenerType = Class.forName("android.os.RemoteCallback\$OnResultListener")
@@ -15,6 +16,9 @@ class BackNavigation {
     private val motion = motionType.constructors.first { it.parameterCount in 6..7 }
     private val callbackType = Class.forName("android.window.IOnBackInvokedCallback")
     private val progress = callbackType.getMethod("onBackProgressed", motionType)
+    private val trigger = runCatching { callbackType.getMethod("setTriggerBack", Boolean::class.javaPrimitiveType) }.getOrNull()
+    private val linearThreshold = resources.getIdentifier("navigation_edge_action_progress_threshold", "dimen", "android")
+    private val progressFactor = resources.getIdentifier("back_progress_non_linear_factor", "dimen", "android")
     private val manager = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
     private val start = Class.forName("android.app.IActivityTaskManager").getMethod("startBackNavigation",
         observerType, adapterType)
@@ -22,11 +26,21 @@ class BackNavigation {
     private var destination: Any? = null
     private var callback: Any? = null
     private var fromRight = false
+    private var startX = 0f
+    private var width = 1f
+    private var linear = 1f
+    private var factor = 0f
+    private var triggered = false
     private var cancelled = AtomicBoolean(false)
 
-    fun begin(x: Float, y: Float, right: Boolean) {
+    fun begin(x: Float, y: Float, right: Boolean, displayWidth: Int) {
         if (destination != null) finish(false)
         fromRight = right
+        startX = x
+        width = displayWidth.coerceAtLeast(1).toFloat()
+        linear = if (linearThreshold == 0) width else resources.getDimension(linearThreshold).coerceIn(0f, width)
+        factor = if (progressFactor == 0) .2f else resources.getFloat(progressFactor).coerceIn(0f, 1f)
+        triggered = false
         val cancellation = AtomicBoolean(false)
         cancelled = cancellation
         runCatching {
@@ -58,11 +72,18 @@ class BackNavigation {
         else motion.newInstance(x, y, time, fraction, commit, edge, null)
     }
 
-    fun move(x: Float, y: Float, fraction: Float, commit: Boolean) {
+    fun move(x: Float, y: Float, commit: Boolean) {
         val target = callback ?: return
         if (cancelled.get()) return
-        runCatching { progress.invoke(target, event(x, y, fraction.coerceIn(0f, 1f), commit)) }
-            .onFailure { finish(false) }
+        val distance = if (fromRight) startX - x else x - startX
+        val fraction = predictiveBackProgress(distance, width, linear, factor)
+        runCatching {
+            if (triggered != commit) {
+                trigger?.invoke(target, commit)
+                triggered = commit
+            }
+            progress.invoke(target, event(x, y, fraction, commit))
+        }.onFailure { finish(false) }
     }
 
     fun finish(commit: Boolean): Boolean {

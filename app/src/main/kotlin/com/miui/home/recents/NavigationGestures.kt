@@ -87,7 +87,7 @@ class NavigationGestures(
     private val slop = ViewConfiguration.get(service).scaledTouchSlop
     private val feedback by lazy { GestureFeedback(service) }
     private val backNavigation by lazy {
-        runCatching { BackNavigation() }.onFailure { Log.w(TAG, "No predictive back service", it) }.getOrNull()
+        runCatching { BackNavigation(service.resources) }.onFailure { Log.w(TAG, "No predictive back service", it) }.getOrNull()
     }
     private val swipe = SwipeUpTransition(service, showOverview)
     private val recentsInput = RecentsInput(service) {
@@ -687,7 +687,7 @@ class NavigationGestures(
                 committed = true
                 if (!bottom) {
                     attachFeedback()
-                    backNavigation?.begin(downX, downY, edge == Edge.RIGHT)
+                    backNavigation?.begin(downX, downY, edge == Edge.RIGHT, displayWidth)
                 }
             }
             if (corner) {
@@ -765,10 +765,9 @@ class NavigationGestures(
             }
             if (!bottom) {
                 trackEdgeHold(x, y, inward)
-                val progress = (inward / (55f * density)).coerceIn(0f, 1f)
                 val ready = inward > 55f * density
                 if (feedback.parent != null) feedback.show(inward, ready)
-                backNavigation?.move(x, y, progress, ready)
+                backNavigation?.move(x, y, ready)
             }
         }
         val handled = committed
