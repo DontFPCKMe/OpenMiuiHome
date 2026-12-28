@@ -87,8 +87,37 @@ data class Catalog(
     private val keyed = entries.associateBy { it.key }
     private val packages = entries.groupBy { it.packageName to it.key.profile }
 
-    // Restored application rows can outlive their launcher activity. Keep the
-    // saved position, but only bind the exact component in its original profile.
+    // A package update can replace its launcher alias. Repair only a unique
+    // successor in the same profile, and never duplicate a live shortcut.
+    internal fun rebindApplications(state: HomeState): HomeState {
+        val hidden = state.hidden.toMutableSet()
+        val updated = state.updateLayouts { _, space ->
+            if (space.items.none { it.type == ItemType.APP && it.appKey()?.let { key -> key !in keyed } == true }) {
+                return@updateLayouts space
+            }
+            val occupied = space.items.mapNotNullTo(hashSetOf()) { it.appKey() }
+            var changed = false
+            val items = space.items.map { item ->
+                if (item.type != ItemType.APP || item.isAppPair) return@map item
+                val key = item.appKey() ?: return@map item
+                if (key in keyed) return@map item
+                val replacement = find(key) ?: return@map item
+                if (!occupied.add(replacement.key)) return@map item
+                val launch = item.parsedIntent() ?: return@map item
+                launch.component = replacement.key.component
+                if (key.key in state.hidden) {
+                    hidden.remove(key.key)
+                    hidden += replacement.key.key
+                }
+                changed = true
+                item.copy(intent = launch.toUri(0), title = replacement.title)
+            }
+            if (changed) space.copy(items = items) else space
+        }
+        if (hidden == state.hidden) return updated
+        return updated.copy(preferences = updated.preferences + (Preference.HIDDEN to hidden.joinToString("\n")))
+    }
+
     internal fun isVisible(item: Item, hidden: Set<String>): Boolean {
         val key = item.appKey() ?: return item.type != ItemType.APP
         return key.key !in hidden && (item.type != ItemType.APP || key in keyed)
@@ -324,6 +353,16 @@ class AppCatalog(private val context: Context) {
     }
 
     fun serial(user: UserHandle) = users.getSerialNumberForUser(user)
+
+    fun isInstalled(packageName: String, user: UserHandle): Boolean = try {
+        launcher.getApplicationInfo(packageName, 0, user)
+        true
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        // A locked or unavailable profile is not an uninstall.
+        true
+    }
 }
 
 fun Drawable.toIconBitmap(): Bitmap {

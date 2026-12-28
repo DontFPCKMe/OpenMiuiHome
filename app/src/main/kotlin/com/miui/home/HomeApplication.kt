@@ -480,6 +480,10 @@ class HomeApplication : Application() {
     private fun refresh() {
         apps.invalidate()
         val catalog = apps.scan()
+        // Repair existing rows before the tablet inventory or an install
+        // callback can append the new component as a second icon.
+        if (current.value == null) installed.value = catalog
+        change(catalog::rebindApplications)
         installed.value = catalog
         if (catalog.storedGames.isNotEmpty() || isLauncherTablet()) change { state ->
             val next = if (state.laptop) state else state.syncGameSpace(catalog)
@@ -526,6 +530,7 @@ class HomeApplication : Application() {
             scope.launch {
                 refresh()
                 val profile = apps.serial(user)
+                if (profile < 0 || apps.isInstalled(packageName, user)) return@launch
                 badgeStore.setCount(packageName, profile, 0, persist = true)
                 if (user == android.os.Process.myUserHandle()) updateProgress(mapOf(packageName to -100))
                 change { state ->
@@ -562,7 +567,8 @@ class HomeApplication : Application() {
         override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) =
             initialize()
 
-        override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) =
-            initialize()
+        override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) {
+            if (!replacing) initialize()
+        }
     }
 }
