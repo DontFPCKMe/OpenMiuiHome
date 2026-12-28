@@ -119,6 +119,7 @@ class NavigationGestures(
     private var speed = 0f
     private var displayWidth = 0
     private var displayHeight = 0
+    private var pendingDisplayUpdate = false
     private val switcher = QuickSwitch(service, swipe)
     private val sidebar = SidebarOverlay(service)
     private var gestureSettings: Job? = null
@@ -259,11 +260,23 @@ class NavigationGestures(
 
     fun refresh() {
         if (!observed) return
+        val enabled = Settings.Global.getInt(service.contentResolver, "force_fsg_nav_bar", 0) != 0
+        if (gestureNavigation == enabled && (monitor != null || regions.isNotEmpty())) {
+            // Starting transient Home from a landscape task sends a portrait
+            // configuration before UP. Releasing the monitor here would return
+            // the gesture to the app. Keep its original coordinate space.
+            if (edge != Edge.NONE || padSwipe?.active == true) {
+                pendingDisplayUpdate = true
+                return
+            }
+            if (monitor != null) {
+                updateDisplay()
+                return
+            }
+        }
         release()
-        gestureNavigation = Settings.Global.getInt(service.contentResolver, "force_fsg_nav_bar", 0) != 0
-        val metrics = window.maximumWindowMetrics
-        displayWidth = metrics.bounds.width()
-        displayHeight = metrics.bounds.height()
+        gestureNavigation = enabled
+        updateDisplay()
         gestureSettings?.cancel()
         if (gestureNavigation && !attachMonitor()) attachEdges()
         gestureSettings = service.home.scope.launch(Dispatchers.Main.immediate) {
@@ -271,11 +284,7 @@ class NavigationGestures(
                 service.home.systemUiFlags.map(::systemShadeVisible).distinctUntilChanged().collect { expanded ->
                     // While a system panel is open, its window needs the entire
                     // bottom stream, including DOWN, to track dismissal.
-                    if (gestureNavigation && monitor != null && !expanded) {
-                        GestureDelayRegion.set(Display.DEFAULT_DISPLAY, displayWidth, displayHeight, bottomGestureHeight)
-                    } else {
-                        GestureDelayRegion.set(Display.DEFAULT_DISPLAY)
-                    }
+                    syncDelayRegion(expanded)
                     for (view in regions) view.visibility = if (expanded) View.GONE else View.VISIBLE
                     if (expanded) {
                         service.home.appDock?.close()
@@ -297,6 +306,22 @@ class NavigationGestures(
         recentsInput.register()
     }
 
+    private fun updateDisplay() {
+        pendingDisplayUpdate = false
+        val bounds = window.maximumWindowMetrics.bounds
+        displayWidth = bounds.width()
+        displayHeight = bounds.height()
+        if (monitor != null) syncDelayRegion(shadeVisible)
+    }
+
+    private fun syncDelayRegion(expanded: Boolean) {
+        if (gestureNavigation && monitor != null && !expanded) {
+            GestureDelayRegion.set(Display.DEFAULT_DISPLAY, displayWidth, displayHeight, bottomGestureHeight)
+        } else {
+            GestureDelayRegion.set(Display.DEFAULT_DISPLAY)
+        }
+    }
+
     private fun releaseMonitor() {
         receiver?.let { dispose(it) }
         monitor?.let { dispose(it) }
@@ -305,6 +330,7 @@ class NavigationGestures(
     }
 
     private fun release() {
+        pendingDisplayUpdate = false
         service.home.appDock?.close()
         switcher.cancel()
         reset()
@@ -853,6 +879,14 @@ class NavigationGestures(
         holding = false
         committed = false
         edge = Edge.NONE
+        if (pendingDisplayUpdate) {
+            if (monitor != null) updateDisplay()
+            else {
+                // Replace fallback edge views after their touch dispatch returns.
+                pendingDisplayUpdate = false
+                main.post { refresh() }
+            }
+        }
     }
 
     private fun home() {

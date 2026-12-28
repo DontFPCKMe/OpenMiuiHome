@@ -29,7 +29,11 @@ internal fun HomeApplication.cardRadius(fullscreenRadius: Float, scale: Float): 
 
 /** The live task and its Compose snapshot use the same bounds at handoff. */
 @Stable
-internal class OverviewDrag(val taskId: Int? = null, val initialTasks: List<RecentTask>? = null) {
+internal class OverviewDrag(
+    val taskId: Int? = null,
+    val initialTasks: List<RecentTask>? = null,
+    val rotation: WindowRotation? = null,
+) {
     val fromHome get() = taskId == null
     var left by mutableFloatStateOf(0f)
         private set
@@ -105,6 +109,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
     fun tasksChanged() { taskRevision++ }
 
     var drag by mutableStateOf<OverviewDrag?>(null)
+    var rotation by mutableStateOf<WindowRotation?>(null)
+        private set
     var dock by mutableStateOf<WindowDock?>(null)
     private var homeAnimation: ValueAnimator? = null
     private var pullMotion: HomeHoldMotion? = null
@@ -222,6 +228,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
         if (source == null && pull == null) app.transitions.gestures?.prepareOverview()
         homePull = 0f
         sourceId = source?.taskId
+        rotation = source?.rotation
         initialPage = source?.targetPage ?: 0
         inline = true
         app.overview.value = true

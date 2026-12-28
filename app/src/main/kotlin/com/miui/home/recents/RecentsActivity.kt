@@ -58,6 +58,8 @@ import com.miui.home.model.toIconBitmap
 import com.miui.home.ui.IconImage
 import com.miui.home.ui.RelayBanner
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -78,6 +80,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.getSystemService
@@ -174,6 +177,8 @@ private fun ComponentActivity.pinPair(first: AppEntry, second: AppEntry, onFinis
     }
 }
 
+private val LocalOverviewRotation = staticCompositionLocalOf<WindowRotation?> { null }
+
 @Composable
 internal fun ComponentActivity.Overview(
     state: HomeState,
@@ -183,8 +188,29 @@ internal fun ComponentActivity.Overview(
     sceneBlur: Boolean,
     onFinish: () -> Unit,
 ) {
-    CompositionLocalProvider(LocalDensity provides launcherDensity()) {
+    val rotation = when {
+        this !is Launcher -> null
+        drag != null -> drag.rotation
+        else -> home.overviewMotion.rotation
+    }
+    CompositionLocalProvider(LocalDensity provides launcherDensity(), LocalOverviewRotation provides rotation) {
         OverviewContent(state, generation, drag, progress, sceneBlur, onFinish)
+    }
+}
+
+// Home stays portrait while a landscape app hands off to overview. Measure
+// the entire carousel in task coordinates so drawing and touch agree.
+private fun Modifier.overviewOrientation(rotation: WindowRotation?): Modifier {
+    if (rotation == null) return this
+    return layout { measurable, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val child = measurable.measure(Constraints.fixed(height, width))
+        layout(width, height) {
+            child.placeWithLayer((width - height) / 2, (height - width) / 2) {
+                rotationZ = rotation.direction * 90f
+            }
+        }
     }
 }
 
@@ -308,7 +334,8 @@ private fun ComponentActivity.OverviewContent(
         Modifier.absolutePadding((free.left - root.left).toDp(), (free.top - root.top).toDp(),
             (root.right - free.right).toDp(), (root.bottom - free.bottom).toDp())
     }
-    BoxWithConstraints(backdrop.then(pane), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.overviewOrientation(LocalOverviewRotation.current).then(backdrop).then(pane),
+        contentAlignment = Alignment.Center) {
         val loaded = tasks ?: return@BoxWithConstraints
         val entries = remember(loaded, splitStage) {
             val occupied = splitStage?.taskId
@@ -524,10 +551,14 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         }
     }
     var coordinates by remember(task.id) { mutableStateOf<LayoutCoordinates?>(null) }
+    val rotation = LocalOverviewRotation.current
     fun cardBounds(): Rect? {
         val position = coordinates?.takeIf { it.isAttached } ?: return null
-        val size = position.size
-        return Rect(position.localToRoot(Offset.Zero), position.localToRoot(Offset(size.width.toFloat(), size.height.toFloat())))
+        return position.findRootCoordinates().localBoundingBoxOf(position, clipBounds = false)
+    }
+    fun menuBounds(): Rect? {
+        val bounds = cardBounds() ?: return null
+        return rotation?.overviewBounds(bounds) ?: bounds
     }
     val privacy = stringResource(R.string.hide_preview)
     var displacement by remember(task.id) { mutableFloatStateOf(0f) }
@@ -652,7 +683,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             })
         }.combinedClickable(
             interactionSource = null, indication = null,
-            onLongClick = { cardBounds()?.let { options(SelectedTask(task, it, preview, ::cardBounds)) } },
+            onLongClick = { menuBounds()?.let { options(SelectedTask(task, it, preview, ::menuBounds)) } },
             onClick = { cardBounds()?.let(open) },
         )
         val focus = if (home.recentsKeyboard.focus?.taskId == task.id) {
@@ -721,7 +752,8 @@ private fun ClearTasks(modifier: Modifier, visible: Boolean, onClear: () -> Unit
     val name = if (glass) "icon_recents_clear_all" else "btn_clear_all"
     // Warm the glass and artwork during hold without a live click target.
     val action = if (visible) Modifier.semantics { contentDescription = label }.pressScale(onClear) else Modifier
-    val button = modifier.navigationBarsPadding().size(92.dp).then(action)
+    val inset = if (LocalOverviewRotation.current == null) Modifier.navigationBarsPadding() else Modifier.padding(bottom = 8.dp)
+    val button = modifier.then(inset).size(92.dp).then(action)
     Box(button.padding(bottom = 16.dp), contentAlignment = Alignment.Center) {
         val icon: @Composable () -> Unit = {
             Illustration("3.0x/${name}_$variant.webp", Modifier.size(if (glass) 23.dp else 62.dp)) {
@@ -869,7 +901,7 @@ private fun TaskPreview.shader(size: Size, displayRotation: Int): BitmapShader {
 
 @Composable
 internal fun TaskPreviewImage(frame: TaskPreview, title: String?, blurred: Boolean) {
-    val rotation = LocalView.current.display?.rotation ?: 0
+    val rotation = LocalOverviewRotation.current?.rootRotation ?: LocalView.current.display?.rotation ?: 0
     val content = Modifier.fillMaxSize().semantics { if (title != null) contentDescription = title }
     Spacer(content.homeBlur(if (blurred) 34.dp else 0.dp).drawWithCache {
         val fill = ShaderBrush(frame.shader(size, rotation))
@@ -884,7 +916,7 @@ internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, 
     val surface = if (frame != null) modifier.semantics { contentDescription = task.title } else modifier
     fun dim() = .5f * ((-depth() - .23f) * 2.5f).coerceIn(0f, 1f)
     if (frame != null && !blurred) {
-        val rotation = LocalView.current.display?.rotation ?: 0
+        val rotation = LocalOverviewRotation.current?.rootRotation ?: LocalView.current.display?.rotation ?: 0
         val shader = remember { RuntimeShader(TASK_SNAPSHOT) }
         Spacer(surface.drawWithCache {
             shader.setInputShader("snapshot", frame.shader(size, rotation))

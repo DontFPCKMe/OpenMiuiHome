@@ -1,6 +1,7 @@
 package com.miui.home.recents
 
 import android.app.ActivityManager
+import android.content.pm.ActivityInfo
 import android.content.res.Resources
 import android.graphics.Point
 import android.graphics.Rect
@@ -11,14 +12,18 @@ import android.view.RoundedCorner
 import android.view.Surface
 import android.view.SurfaceControl
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.kyant.shapes.UnevenRoundedRectangle
 import com.kyant.shapes.RoundedCornerStyle
 import com.miui.home.HomeApplication
+import com.miui.home.model.isLauncherTablet
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 internal const val ICON_ROUNDING = 16f / 60f
 
@@ -69,7 +74,9 @@ internal fun noSourcePose(screen: Rect, corners: WindowCorners): WindowPose {
 private val displayUniqueId by lazy { runCatching { Display::class.java.getMethod("getUniqueId") }.getOrNull() }
 private val taskDisplay by lazy { runCatching { Class.forName("android.app.TaskInfo").getField("displayId") }.getOrNull() }
 
-internal fun HomeApplication.screenCorners(task: ActivityManager.RunningTaskInfo? = null): WindowCorners {
+internal fun HomeApplication.screenCorners(
+    task: ActivityManager.RunningTaskInfo? = null, rootRotation: Int? = null,
+): WindowCorners {
     val view = launcherWindow?.get()?.decorView
     val id = task?.let { runCatching { taskDisplay?.getInt(it) }.getOrNull() }?.takeIf { it >= 0 }
         ?: view?.display?.displayId ?: Display.DEFAULT_DISPLAY
@@ -79,10 +86,11 @@ internal fun HomeApplication.screenCorners(task: ActivityManager.RunningTaskInfo
         val value = display?.getRoundedCorner(position) ?: local?.rootWindowInsets?.getRoundedCorner(position)
         return value?.radius?.toFloat() ?: 0f
     }
+    val currentRotation = display?.rotation ?: Surface.ROTATION_0
     val reported = WindowCorners(
         corner(RoundedCorner.POSITION_TOP_LEFT), corner(RoundedCorner.POSITION_TOP_RIGHT),
         corner(RoundedCorner.POSITION_BOTTOM_RIGHT), corner(RoundedCorner.POSITION_BOTTOM_LEFT),
-    )
+    ).rotated((rootRotation ?: currentRotation) - currentRotation)
     if (display == null || !display.isValid) return reported
     return runCatching {
         val res = local?.resources ?: createDisplayContext(display).resources
@@ -96,12 +104,11 @@ internal fun HomeApplication.screenCorners(task: ActivityManager.RunningTaskInfo
         val size = Point()
         @Suppress("DEPRECATION")
         display.getRealSize(size)
-        val rotation = display.rotation
-        val flipped = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+        val flipped = currentRotation == Surface.ROTATION_90 || currentRotation == Surface.ROTATION_270
         val width = if (flipped) size.y else size.x
         val height = if (flipped) size.x else size.y
         if (width < 1 || height < 1) return reported
-        panelCorners(natural, rotation, width, height, physical.physicalWidth, physical.physicalHeight)
+        panelCorners(natural, rootRotation ?: currentRotation, width, height, physical.physicalWidth, physical.physicalHeight)
     }.getOrDefault(reported)
 }
 
@@ -142,12 +149,16 @@ internal fun panelCorners(
 ): WindowCorners {
     val ratio = minOf(width.toFloat() / physicalWidth.coerceAtLeast(1), height.toFloat() / physicalHeight.coerceAtLeast(1))
     val scaled = natural.map { (it * ratio).roundToInt().coerceIn(0, minOf(width, height) / 2).toFloat() }
-    val (tl, tr, br, bl) = scaled
-    return when (rotation) {
+    return scaled.rotated(rotation)
+}
+
+private fun WindowCorners.rotated(rotation: Int): WindowCorners {
+    val (tl, tr, br, bl) = this
+    return when (rotation and 3) {
         Surface.ROTATION_90 -> WindowCorners(tr, br, bl, tl)
         Surface.ROTATION_180 -> WindowCorners(br, bl, tl, tr)
         Surface.ROTATION_270 -> WindowCorners(bl, tl, tr, br)
-        else -> scaled
+        else -> this
     }
 }
 
@@ -206,6 +217,114 @@ internal class SurfaceCorners {
     }
 }
 
+private val windowingMode by lazy {
+    runCatching { ActivityManager.RunningTaskInfo::class.java.getMethod("getWindowingMode") }.getOrNull()
+}
+
+internal fun ActivityManager.RunningTaskInfo.isFullscreenTask(): Boolean =
+    runCatching { windowingMode?.invoke(this) as? Int }.getOrNull()?.let { it == 1 } ?: true
+
+// The transition root keeps its starting orientation until Shell finishes.
+// On entry the task buffer is already turned inside a portrait leash. On
+// exit the leash is landscape and it is Home that has the fixed rotation.
+internal class WindowRotation(
+    val direction: Int, val landscapeRoot: Boolean, private val width: Int, private val height: Int,
+) {
+    private val degrees = direction * 90f
+    val rootRotation = when {
+        !landscapeRoot -> Surface.ROTATION_0
+        direction > 0 -> Surface.ROTATION_90
+        else -> Surface.ROTATION_270
+    }
+    val homeScreen by lazy { if (landscapeRoot) Rect(0, 0, height, width) else Rect(0, 0, width, height) }
+
+    fun toDisplay(pose: WindowPose): WindowPose {
+        if (!landscapeRoot) return pose.swapAxes().copy(rotation = pose.rotation - degrees)
+        val x = if (direction > 0) pose.y else width - pose.y
+        val y = if (direction > 0) height - pose.x else pose.x
+        return pose.copy(x = x, y = y, rotation = pose.rotation - degrees)
+    }
+
+    fun toHome(pose: WindowPose): WindowPose {
+        if (!landscapeRoot) return pose.swapAxes().copy(rotation = pose.rotation + degrees)
+        val x = if (direction > 0) height - pose.y else pose.y
+        val y = if (direction > 0) pose.x else width - pose.x
+        return pose.copy(x = x, y = y, rotation = pose.rotation + degrees)
+    }
+
+    fun taskCard(pose: WindowPose): WindowPose {
+        if (!landscapeRoot) return pose
+        return toDisplay(pose).swapAxes().copy(rotation = 0f)
+    }
+
+    fun overviewBounds(home: androidx.compose.ui.geometry.Rect) =
+        if (direction > 0) androidx.compose.ui.geometry.Rect(home.top, height - home.right, home.bottom, height - home.left)
+        else androidx.compose.ui.geometry.Rect(width - home.bottom, home.left, width - home.top, home.right)
+
+    private fun WindowPose.swapAxes() = copy(width = height, height = width, ratio = 1f / ratio)
+
+    // Positions are points, velocities are vectors. A handoff must translate
+    // the former but only turn the latter, including the aspect derivative.
+    fun toDisplay(sample: WindowSample) = sample.copy(
+        pose = toDisplay(sample.pose), velocity = velocity(sample, direction),
+    )
+
+    fun toHome(sample: WindowSample) = sample.copy(
+        pose = toHome(sample.pose), velocity = velocity(sample, -direction),
+    )
+
+    private fun velocity(sample: WindowSample, turn: Int): WindowPose {
+        val v = sample.velocity
+        return if (landscapeRoot) v.copy(x = turn * v.y, y = -turn * v.x)
+            else v.copy(width = v.height, height = v.width, ratio = -v.ratio / (sample.pose.ratio * sample.pose.ratio))
+    }
+
+    fun offset(delta: Offset) = if (landscapeRoot) Offset(direction * delta.y, -direction * delta.x) else delta
+
+    companion object {
+        private val taskType = ActivityManager.RunningTaskInfo::class.java
+        private val request by lazy { runCatching { taskType.getField("mTopActivityRequestOrientation") }.getOrNull() }
+        private val orientation by lazy { runCatching { taskType.getField("mTopActivityOrientation") }.getOrNull() }
+        private val activity by lazy { runCatching { taskType.getField("topActivityInfo") }.getOrNull() }
+
+        private fun requestedOrientation(task: ActivityManager.RunningTaskInfo): Int = runCatching {
+            request?.getInt(task)?.takeIf { it >= 0 } ?: orientation?.getInt(task)?.takeIf { it >= 0 }
+                ?: (activity?.get(task) as? ActivityInfo)?.screenOrientation
+        }.getOrNull() ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        fun resolve(
+            app: HomeApplication, task: ActivityManager.RunningTaskInfo?, screen: Rect, rotation: Int,
+        ): WindowRotation? {
+            if (task == null || screen.isEmpty || screen.width() == screen.height()) return null
+            val landscape = screen.width() > screen.height()
+            val turn = if (landscape) {
+                when (rotation) {
+                    Surface.ROTATION_270 -> -1
+                    Surface.ROTATION_90 -> 1
+                    else -> if (requestedOrientation(task) == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE) -1 else 1
+                }
+            } else when (requestedOrientation(task)) {
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> -1
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+                ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE -> 1
+                else -> return null
+            }
+            val home = app.launcherWindow?.get()?.decorView
+            if (home != null && home.width > home.height) return null
+            if (app.isLauncherTablet() || !task.isFullscreenTask() || surfaceMatrix == null) return null
+            return WindowRotation(turn, landscape, screen.width(), screen.height())
+        }
+    }
+}
+
+private val surfaceMatrix by lazy {
+    val f = java.lang.Float.TYPE
+    runCatching {
+        SurfaceControl.Transaction::class.java.getMethod("setMatrix", SurfaceControl::class.java, f, f, f, f)
+    }.getOrNull()
+}
+
 /** All bounds and radii in a WindowPose are in display space, before the leash transform. */
 internal class WindowSurface(private val screen: Rect) {
     private val crop = Rect()
@@ -214,9 +333,20 @@ internal class WindowSurface(private val screen: Rect) {
     fun place(tx: SurfaceControl.Transaction, leash: SurfaceControl, pose: WindowPose, centered: Boolean = false) {
         val scale = max(pose.width / screen.width(), pose.height / screen.height()).coerceAtLeast(.01f)
         crop.set(0, 0, (pose.width / scale).roundToInt().coerceAtLeast(1), (pose.height / scale).roundToInt().coerceAtLeast(1))
-        if (centered) crop.offsetTo((screen.width() - crop.width()) / 2, (screen.height() - crop.height()) / 2)
-        tx.setPosition(leash, pose.x - pose.width / 2f - crop.left * scale, pose.y - pose.height / 2f - crop.top * scale)
-            .setScale(leash, scale, scale).setCrop(leash, crop).setAlpha(leash, pose.alpha)
+        if (centered || pose.rotation != 0f) crop.offsetTo((screen.width() - crop.width()) / 2, (screen.height() - crop.height()) / 2)
+        if (pose.rotation != 0f) {
+            val radians = Math.toRadians(pose.rotation.toDouble())
+            val c = cos(radians).toFloat() * scale
+            val s = sin(radians).toFloat() * scale
+            val cx = crop.exactCenterX()
+            val cy = crop.exactCenterY()
+            surfaceMatrix?.invoke(tx, leash, c, s, -s, c)
+            tx.setPosition(leash, pose.x - c * cx + s * cy, pose.y - s * cx - c * cy)
+        } else {
+            tx.setPosition(leash, pose.x - pose.width / 2f - crop.left * scale, pose.y - pose.height / 2f - crop.top * scale)
+                .setScale(leash, scale, scale)
+        }
+        tx.setCrop(leash, crop).setAlpha(leash, pose.alpha)
         corners.apply(tx, leash, pose, scale)
     }
 

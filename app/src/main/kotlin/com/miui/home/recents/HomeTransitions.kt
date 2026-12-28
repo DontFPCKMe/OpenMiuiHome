@@ -40,8 +40,9 @@ class HomeTransitions(private val app: HomeApplication) {
         val widget: WidgetSnapshot? = null,
         val movement: () -> Offset,
     ) {
-        fun translated(pose: WindowPose, inverse: Boolean = false): WindowPose {
-            val offset = movement()
+        fun translated(pose: WindowPose, inverse: Boolean = false, rotation: WindowRotation? = null): WindowPose {
+            val delta = movement()
+            val offset = rotation?.offset(delta) ?: delta
             if (offset == Offset.Zero) return pose
             val shift = if (inverse) -offset else offset
             return pose.copy(x = pose.x + shift.x, y = pose.y + shift.y)
@@ -378,6 +379,7 @@ class HomeTransitions(private val app: HomeApplication) {
         val mode: Int,
         val bounds: Rect,
         val index: Int,
+        val rotation: Int,
     ) {
         val pkg get() = task.baseActivity?.packageName ?: task.topActivity?.packageName
         val incoming get() = mode == 1 || mode == 3
@@ -401,7 +403,9 @@ class HomeTransitions(private val app: HomeApplication) {
             if (type.getMethod("getParent").invoke(change) != null) return@mapIndexedNotNull null
             val mode = type.getMethod("getMode").invoke(change) as Int
             val bounds = if (mode == 1 || mode == 3) "getEndAbsBounds" else "getStartAbsBounds"
-            Target(surface, task, mode, type.getMethod(bounds).invoke(change) as Rect, index)
+            val rotation = if (mode == 1 || mode == 3) "getEndRotation" else "getStartRotation"
+            val turn = runCatching { type.getMethod(rotation).invoke(change) as Int }.getOrDefault(-1)
+            Target(surface, task, mode, type.getMethod(bounds).invoke(change) as Rect, index, turn)
         }
     }
 
@@ -421,6 +425,7 @@ class HomeTransitions(private val app: HomeApplication) {
         private var target: Target? = null
         private var desktop: Target? = null
         private var surface: WindowSurface? = null
+        private var rotation: WindowRotation? = null
         private var transaction: SurfaceControl.Transaction? = null
         private var iconTarget: WindowPose? = null
         private var destinationIcon: IconTarget? = null
@@ -452,28 +457,35 @@ class HomeTransitions(private val app: HomeApplication) {
                     window.task.baseIntent.component ?: window.task.baseActivity, launch)
                 val icon = source ?: statusTarget?.bounds ?: anchor?.bounds
                 if (!opening && statusTarget == null) destinationIcon = anchor
-                if (destination.isEmpty || icon != null && (icon.isEmpty || !Rect.intersects(icon, destination))) return applyInitialAndFinish(initial)
-                val carried = inherit(window.task.taskId) ?: inherited.getOrNull(window.index)
+                val turn = if (statusTarget == null) WindowRotation.resolve(app, window.task, destination, window.rotation) else null
+                rotation = turn
+                val homeScreen = turn?.homeScreen ?: destination
+                if (destination.isEmpty || icon != null && (icon.isEmpty || !Rect.intersects(icon, homeScreen))) return applyInitialAndFinish(initial)
+                val carried = inherit(window.task.taskId)?.let { turn?.toDisplay(it) ?: it } ?: inherited.getOrNull(window.index)
                 target = window
                 desktop = home
                 active[token] = this
-                val spring = TransitionMotion(opening, (icon?.exactCenterY() ?: destination.exactCenterY()) / destination.height())
+                val spring = TransitionMotion(opening, (icon?.exactCenterY() ?: homeScreen.exactCenterY()) / homeScreen.height())
                 val speed = app.state.value?.durationScale ?: 1f
                 val tx = SurfaceControl.Transaction()
                 transaction = tx
                 val leash = window.leash
                 val surface = WindowSurface(destination).also { this.surface = it }
-                val corners = app.screenCorners(window.task)
+                val corners = app.screenCorners(window.task, turn?.rootRotation)
                 val fullscreen = WindowPose.frame(RectF(destination), corners, 1f)
                 val taskRadius = corners.taskRadius(app.resources.displayMetrics.density)
                 fun small(rect: Rect): WindowPose {
                     val rounding = if (statusTarget == null) anchor?.widget?.rounding ?: ICON_ROUNDING else .5f
-                    val corner = if (fromTask) WindowCorners(app.cardRadius(taskRadius, rect.width().toFloat() / destination.width()))
+                    val corner = if (fromTask) WindowCorners(app.cardRadius(taskRadius, rect.width().toFloat() / homeScreen.width()))
                         else WindowCorners(minOf(rect.width(), rect.height()) * rounding)
-                    return WindowPose.frame(RectF(rect), corner, if (fromTask) 1f else 0f)
+                    val pose = WindowPose.frame(RectF(rect), corner, if (fromTask) 1f else 0f)
+                    if (turn == null) return pose
+                    return if (fromTask) turn.taskCard(pose) else turn.toDisplay(pose)
                 }
                 val start = carried ?: if (opening) WindowSample(small(requireNotNull(icon)), 0f) else WindowSample(fullscreen, 1f)
-                val finish = if (opening) fullscreen else icon?.let(::small) ?: noSourcePose(destination, corners)
+                val finish = if (opening) fullscreen else icon?.let(::small) ?: noSourcePose(homeScreen, corners).let {
+                    turn?.toDisplay(it) ?: it
+                }
                 if (!opening && icon != null && statusTarget == null) iconTarget = finish
                 val area = RectF()
                 val visibleIcon = if (statusTarget == null && home != null && !fromTask && icon != null) pkg else null
@@ -484,7 +496,7 @@ class HomeTransitions(private val app: HomeApplication) {
                 fun frame(frameTx: SurfaceControl.Transaction, t: Float) {
                     val goal = if (status != null) small(status.bounds) else finish
                     val base = spring.travel(t, start, goal, speed)
-                    val pose = destinationIcon?.translated(base) ?: base
+                    val pose = destinationIcon?.translated(base, rotation = turn) ?: base
                     val shade = spring.shade(t, start)
                     pose.writeBounds(area)
                     surface.place(frameTx, leash, if (visibleIcon == null) pose else pose.copy(alpha = windowOpacity(pose.alpha)))
@@ -493,7 +505,7 @@ class HomeTransitions(private val app: HomeApplication) {
                     }
                     history.record(pose, shade)
                     status?.exchange?.sample(area, pose.radius, pose.alpha)
-                    motion.window(this, taskId, visibleIcon, pose, shade, fromTask, target = anchor)
+                    motion.window(this, taskId, visibleIcon, turn?.toHome(pose) ?: pose, shade, fromTask, target = anchor)
                     frameTx.apply()
                 }
                 animator.duration = (spring.duration * 1000f * speed).toLong()
@@ -531,7 +543,7 @@ class HomeTransitions(private val app: HomeApplication) {
         fun yieldWindow() {
             if (finished) return
             val sample = history.snapshot()
-            if (sample != null && taskId >= 0) preserve(taskId, sample)
+            if (sample != null && taskId >= 0) preserve(taskId, rotation?.toHome(sample) ?: sample)
             finish(sample)
         }
 
@@ -544,8 +556,10 @@ class HomeTransitions(private val app: HomeApplication) {
             val icon = iconTarget
             val retain = interruption != null && icon != null && statusTarget == null && window != null
             if (retain) {
-                val local = destinationIcon?.translated(interruption.pose, inverse = true) ?: interruption.pose
-                motion.finishIcon(this, interruption.copy(pose = local), icon, window.bounds, destinationIcon,
+                val homeFrame = rotation?.toHome(interruption) ?: interruption
+                val local = destinationIcon?.translated(homeFrame.pose, inverse = true) ?: homeFrame.pose
+                motion.finishIcon(this, homeFrame.copy(pose = local), rotation?.toHome(icon) ?: icon,
+                    rotation?.homeScreen ?: window.bounds, destinationIcon,
                     app.state.value?.durationScale ?: 1f)
             }
             if (window != null && tx != null) runCatching {

@@ -280,6 +280,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private var leash: SurfaceControl? = null
         private var desktop: SurfaceControl? = null
         private var geometry: WindowSurface? = null
+        private var rotation: WindowRotation? = null
+        private val overviewRotation get() = rotation?.takeIf { it.landscapeRoot }
         private var split: SplitSurfaces? = null
         private var corners = WindowCorners(0f)
         private var taskRadius = 0f
@@ -494,22 +496,26 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             originUser = target.userId
             packageName = origin?.packageName
             screen.set(group?.bounds ?: target.bounds)
+            rotation = if (group == null && side == null && !tablet) {
+                val orientation = if (screen.width() > screen.height()) target.displayRotation else 0
+                WindowRotation.resolve(app, target.task, screen, orientation)
+            } else null
             leash = target.leash
             geometry = WindowSurface(screen)
-            corners = app.screenCorners(target.task)
+            corners = app.screenCorners(target.task, rotation?.rootRotation)
             taskRadius = corners.taskRadius(density)
             anchor = if (group != null) group.destination(app.transitions)
                 else app.transitions.iconTarget(taskId, packageName, originUser,
                     runningTask?.baseIntent?.component ?: origin, source)
             icon = anchor?.bounds
-            inherited = app.transitions.inherit(taskId)
+            inherited = app.transitions.inherit(taskId)?.let { rotation?.toDisplay(it) ?: it }
         }
 
         private fun open(source: LaunchSource?, carried: WindowSample?) {
             fromTask = source?.fromTask == true
             if (source != null && !source.fromTask) icon = source.bounds
             val bounds = source?.bounds ?: icon
-            if (carried == null && (bounds == null || bounds.isEmpty || !Rect.intersects(bounds, screen))) {
+            if (carried == null && (bounds == null || bounds.isEmpty || !Rect.intersects(bounds, rotation?.homeScreen ?: screen))) {
                 complete(Destination.APP)
                 return
             }
@@ -517,7 +523,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val small = RectF(requireNotNull(bounds))
                 val corner = if (fromTask) WindowCorners(app.cardRadius(taskRadius, small.width() / screen.width()))
                     else WindowCorners(minOf(small.width(), small.height()) * (anchor?.widget?.rounding ?: ICON_ROUNDING))
-                WindowSample(WindowPose.frame(small, corner, if (fromTask) 1f else 0f), 0f)
+                val pose = WindowPose.frame(small, corner, if (fromTask) 1f else 0f)
+                val start = if (fromTask) rotation?.taskCard(pose) else rotation?.toDisplay(pose)
+                WindowSample(start ?: pose, 0f)
             }
             initial.pose.writeBounds(current)
             resuming = true
@@ -568,8 +576,13 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 lastTarget = null
             }
             parked = false
+            val prior = rotation
             setupTask(next, source, appeared)
-            open(source, if (same) sample else inherited)
+            val carried = if (same && sample != null) {
+                val homeFrame = prior?.toHome(sample) ?: sample
+                rotation?.toDisplay(homeFrame) ?: homeFrame
+            } else inherited
+            open(source, carried)
         }
 
         // A different icon took the foreground. Transfer the old motion to Compose
@@ -587,8 +600,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             flight?.release(tx)
             flight = null
             leash?.takeIf { it.isValid }?.let { tx.setVisibility(it, false) }
-            val local = if (compositor) frame.pose else anchor?.translated(frame.pose, inverse = true) ?: frame.pose
-            app.transitions.motion.finishIcon(motionKey, frame.copy(pose = local), target, screen, anchor,
+            val homeFrame = rotation?.toHome(frame) ?: frame
+            val local = if (compositor) homeFrame.pose else anchor?.translated(homeFrame.pose, inverse = true) ?: homeFrame.pose
+            app.transitions.motion.finishIcon(motionKey, homeFrame.copy(pose = local), rotation?.toHome(target) ?: target,
+                rotation?.homeScreen ?: screen, anchor,
                 app.state.value?.durationScale ?: 1f)
             motionKey = Any()
             parked = true
@@ -747,8 +762,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val task = runningTask ?: return
             val pkg = packageName ?: return
             checkedDock = true
-            val fullscreen = runCatching { task.javaClass.getMethod("getWindowingMode").invoke(task) == 1 }.getOrDefault(true)
-            if (!fullscreen || task.taskId < 0) return
+            if (!task.isFullscreenTask() || task.taskId < 0) return
             val split = runCatching {
                 task.javaClass.getField("supportsSplitScreenMultiWindow").getBoolean(task)
             }.getOrDefault(app.splitScreen.available)
@@ -832,7 +846,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (released || leash == null || taskId < 0 || destination != null) return
             showDock()
             updateDock()
-            val preview = overviewDrag ?: OverviewDrag(taskId).also {
+            val preview = overviewDrag ?: OverviewDrag(taskId, rotation = overviewRotation).also {
                 overviewDrag = it
                 app.overviewMotion.drag = it
             }
@@ -904,7 +918,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             pose.writeBounds(current)
             val elapsed = SystemClock.uptimeMillis() - started
             if (dragUp > screen.height() * .065f && taskId >= 0 && elapsed > 65L && overviewDrag == null) {
-                overviewDrag = OverviewDrag(taskId).also { app.overviewMotion.drag = it }
+                overviewDrag = OverviewDrag(taskId, rotation = overviewRotation).also { app.overviewMotion.drag = it }
             }
             overviewDrag?.let {
                 it.fraction = (dragUp / screen.height()).coerceIn(0f, 1f)
@@ -971,7 +985,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val py = y - delta.y
             val insideCell = px >= rect.left - side * .18f && px <= rect.right + side * .18f &&
                 py >= rect.top - side * .2f && py <= rect.bottom + side * .4f
-            val pose = history.current?.pose
+            val pose = history.current?.pose?.let { rotation?.toHome(it) ?: it }
             val movingIcon = pose != null && pose.alpha < .35f && pose.width <= side * 2.2f &&
                 kotlin.math.abs(px - pose.x) < pose.width * .5f && kotlin.math.abs(py - pose.y) < pose.height * .5f
             return target.takeIf { insideCell || movingIcon }
@@ -1056,7 +1070,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 Destination.HOME -> (statusTarget?.bounds ?: icon)?.let(::RectF)
                     ?: RectF().also { noSourcePose(screen, corners).writeBounds(it) }
                 Destination.OVERVIEW -> {
-                    val preview = overviewDrag ?: OverviewDrag(taskId, keyTasks).also {
+                    val preview = overviewDrag ?: OverviewDrag(taskId, keyTasks, overviewRotation).also {
                         it.update(current, screen, SystemClock.uptimeMillis() - started)
                         overviewDrag = it
                         app.overviewMotion.drag = it
@@ -1067,12 +1081,16 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 }
             }
             val island = statusTarget?.island == true
-            val spring = TransitionMotion(!home, to.centerY() / screen.height(),
+            val relativeHeight = if (home && statusTarget == null) rotation?.homeScreen?.height() ?: screen.height() else screen.height()
+            val spring = TransitionMotion(!home, to.centerY() / relativeHeight,
                 overview = goal == Destination.OVERVIEW, island = island)
             val speed = app.state.value?.durationScale ?: 1f
             val source = carried ?: stopFollowing() ?: history.snapshot() ?: WindowSample(WindowPose.frame(current, corners, 1f), 1f)
             fun target(): WindowPose {
-                if (home && icon == null && statusTarget == null) return noSourcePose(screen, corners)
+                if (home && icon == null && statusTarget == null) {
+                    val fallback = noSourcePose(rotation?.homeScreen ?: screen, corners)
+                    return rotation?.toDisplay(fallback) ?: fallback
+                }
                 val fraction = if (statusTarget == null) anchor?.widget?.rounding ?: ICON_ROUNDING else .5f
                 val corner = when (goal) {
                     Destination.HOME -> WindowCorners(
@@ -1081,7 +1099,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     Destination.APP -> corners
                     Destination.OVERVIEW -> WindowCorners(app.cardRadius(taskRadius, to.width() / screen.width()))
                 }
-                return WindowPose.frame(to, corner, if (home) 0f else 1f)
+                val pose = WindowPose.frame(to, corner, if (home) 0f else 1f)
+                return if (home && statusTarget == null) rotation?.toDisplay(pose) ?: pose else pose
             }
             val end = target()
             lastTarget = end
@@ -1108,7 +1127,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     target()
                 } else end
                 val base = spring.travel(t, source, destination, speed)
-                val pose = if (home && status == null) anchor?.translated(base) ?: base else base
+                val pose = if (home && status == null) anchor?.translated(base, rotation = rotation) ?: base else base
                 if (goal == Destination.OVERVIEW) overviewDrag?.settling = spring.size(t)
                 else if (t < .095f) overviewDrag?.retreat(1f - t / .095f)
                 else clearPreview()
@@ -1138,7 +1157,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             spring: TransitionMotion,
             speed: Float,
         ): Boolean {
-            if (split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
+            // SfAnimDelegate.canUseSfMode uses the local driver for rotation.
+            if (rotation != null || split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
             val window = leash ?: return false
             val home = desktop ?: return false
             val pkg = packageName ?: return false
@@ -1235,7 +1255,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     if (slideFraction == null) {
                         val animateIcon = !docking && !fromTask && statusTarget == null && icon != null &&
                             (destination == Destination.HOME || resuming || alpha < 1f)
-                        app.transitions.motion.window(motionKey, taskId, if (animateIcon) packageName else null, pose,
+                        val iconPose = if (animateIcon) rotation?.toHome(pose) ?: pose else pose
+                        app.transitions.motion.window(motionKey, taskId, if (animateIcon) packageName else null, iconPose,
                             blur, fromTask, surfaceIcon = flight != null, target = anchor)
                     }
                 }
@@ -1244,7 +1265,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val islandLayer = (exchange?.elementSurface ?: element)?.takeIf { it.isValid }
                 val opacity = when {
                     exchange != null && islandLayer == null -> 1f
-                    iconLayer != null -> windowOpacity(alpha)
+                    iconLayer != null || rotation != null && !fromTask && icon != null && !docking &&
+                        statusTarget == null && desktop?.isValid == true -> windowOpacity(alpha)
                     else -> alpha
                 }
                 val group = split

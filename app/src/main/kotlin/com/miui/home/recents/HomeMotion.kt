@@ -284,6 +284,7 @@ class HomeMotion {
                     val offset = layer.returning?.target?.movement() ?: Offset.Zero
                     translationX = pose.x + offset.x - size.width / 2
                     translationY = pose.y + offset.y - size.height / 2
+                    rotationZ = pose.rotation
                     scaleX = pose.width / size.width
                     scaleY = pose.height / size.height
                     alpha = ((1f - pose.alpha) * 2f).coerceIn(0f, 1f)
@@ -312,6 +313,7 @@ class HomeMotion {
                         val offset = returning.target?.movement() ?: Offset.Zero
                         translationX = pose.x + offset.x - this.size.width * .5f
                         translationY = pose.y + offset.y - this.size.height * .5f
+                        rotationZ = pose.rotation
                         val side = minOf(pose.width, pose.height)
                         scaleX = side / this.size.width
                         scaleY = side / this.size.height
@@ -357,6 +359,7 @@ class HomeMotion {
                                 alpha = ((1f - pose.alpha) * 2f).coerceIn(0f, 1f)
                                 translationX = pose.x - this.size.width * .5f
                                 translationY = pose.y - this.size.height * .5f
+                                rotationZ = pose.rotation
                                 scaleX = pose.width / this.size.width
                                 scaleY = pose.height / this.size.height
                             }

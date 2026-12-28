@@ -21,6 +21,7 @@ internal data class WindowPose(
     val ratio: Float,
     val cornerRatios: WindowCorners,
     val alpha: Float,
+    val rotation: Float = 0f,
 ) {
     constructor(x: Float, y: Float, width: Float, height: Float, ratio: Float, rounding: Float, alpha: Float) :
         this(x, y, width, height, ratio, WindowCorners(rounding), alpha)
@@ -38,12 +39,13 @@ internal data class WindowPose(
     }
 
     fun valid() = x.isFinite() && y.isFinite() && width.isFinite() && height.isFinite() &&
-        ratio.isFinite() && cornerRatios.valid() && alpha.isFinite()
+        ratio.isFinite() && cornerRatios.valid() && alpha.isFinite() && rotation.isFinite()
 
     fun velocity(previous: WindowPose, dt: Float) = WindowPose(
         (x - previous.x) / dt, (y - previous.y) / dt, (width - previous.width) / dt,
         (height - previous.height) / dt, (ratio - previous.ratio) / dt,
         cornerRatios.velocity(previous.cornerRatios, dt), (alpha - previous.alpha) / dt,
+        (rotation - previous.rotation) / dt,
     )
 
     fun write(parcel: Parcel, swapTail: Boolean) {

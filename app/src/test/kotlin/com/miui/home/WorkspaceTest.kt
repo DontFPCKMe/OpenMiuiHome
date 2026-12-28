@@ -38,6 +38,7 @@ import com.miui.home.ui.StackLayout
 import com.miui.home.ui.stackStep
 import androidx.compose.ui.geometry.Offset
 import com.miui.home.recents.WindowPose
+import com.miui.home.recents.WindowRotation
 import com.miui.home.recents.WindowSample
 import com.miui.home.recents.dockSide
 import com.miui.home.recents.entersOverview
@@ -701,6 +702,52 @@ class WorkspaceTest {
         assertEquals(0f, windowOpacity(.2f), .0001f)
         assertEquals(.5f, windowOpacity(.3f), .0001f)
         assertEquals(1f, windowOpacity(.4f), .0001f)
+    }
+
+    @Test
+    fun rotatingFlightsPreserveIconPositionAndVelocityAcrossTaskRoots() {
+        val widget = WindowPose(220f, 1440f, 400f, 200f, .5f, .08f, 0f)
+        val speed = WindowPose.ZERO.copy(x = 21f, y = -18f, width = 4f, height = 2f, ratio = 3f, rotation = 27f)
+        val start = WindowSample(widget, .3f, speed)
+        for (direction in intArrayOf(1, -1)) {
+            val entry = WindowRotation(direction, false, 1080, 2400)
+            val launch = entry.toDisplay(start)
+            assertEquals(widget.x, launch.pose.x)
+            assertEquals(widget.height, launch.pose.width)
+            assertEquals(2f, launch.pose.ratio)
+            assertEquals(-90f * direction, launch.pose.rotation)
+            assertEquals(start, entry.toHome(launch))
+
+            val exit = WindowRotation(direction, true, 2400, 1080)
+            val target = exit.toDisplay(start)
+            assertEquals(if (direction == 1) 1440f else 960f, target.pose.x)
+            assertEquals(if (direction == 1) 860f else 220f, target.pose.y)
+            assertEquals(-21f * direction, target.velocity.y)
+            assertEquals(Offset(-14f * direction, -85f * direction), exit.offset(Offset(85f, -14f)))
+            assertEquals(start, exit.toHome(target))
+            val card = exit.taskCard(widget)
+            assertEquals(0f, card.rotation)
+            assertEquals(widget.height, card.width)
+            assertEquals(widget.width, card.height)
+            val bounds = exit.overviewBounds(androidx.compose.ui.geometry.Rect(20f, 1340f, 420f, 1540f))
+            assertEquals(target.pose.x, bounds.center.x)
+            assertEquals(target.pose.y, bounds.center.y)
+            assertEquals(card.width, bounds.width)
+            assertEquals(card.height, bounds.height)
+
+            val full = WindowPose(540f, 1200f, 1080f, 2400f, 2400f / 1080f, .04f, 1f)
+            val opening = TransitionMotion(true, .6f)
+            val pose = opening.travel(.09f, launch, full)
+            assertTrue(pose.rotation * direction in -89f..-1f)
+            val closing = TransitionMotion(false, .6f)
+            assertEquals(pose, closing.travel(0f, WindowSample(pose, .4f), launch.pose))
+            assertEquals(launch.pose, closing.travel(closing.duration, WindowSample(pose, .4f), launch.pose))
+        }
+        val landscape = RecentLayout("stack", 2912f, 1224f, 3.1125f)
+        val depth = landscape.depth(0f, landscape.firstPage(false, 5).toFloat(), 5)
+        val left = (landscape.width - landscape.cardWidth * landscape.magnification(depth)) / 2f +
+            landscape.shift(0f, 1f, depth)
+        assertEquals(2321f, left, 2f)
     }
 
     @Test

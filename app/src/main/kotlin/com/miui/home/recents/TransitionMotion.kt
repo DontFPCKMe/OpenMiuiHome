@@ -103,7 +103,7 @@ internal class SpringMotion(damping: Double, response: Double) {
             width, height, height / width,
             origin.cornerRatios.combine(target.cornerRatios, speed.cornerRatios) { from, to, v ->
                 value(from, to, v).coerceIn(0f, .5f)
-            }, alpha,
+            }, alpha, value(origin.rotation, target.rotation, speed.rotation),
         )
         val vx = velocity(origin.width, target.width, speed.width)
         val vy = velocity(origin.height, target.height, speed.height)
@@ -112,6 +112,7 @@ internal class SpringMotion(damping: Double, response: Double) {
             vx, vy, (vy - pose.ratio * vx) / width,
             origin.cornerRatios.combine(target.cornerRatios, speed.cornerRatios, ::velocity),
             if (alpha == 1f) 0f else velocity(origin.alpha, target.alpha, speed.alpha),
+            velocity(origin.rotation, target.rotation, speed.rotation),
         )
         val blur = value(sample.blur, 1f, sample.blurVelocity).coerceIn(0f, 1f)
         return WindowSample(pose, blur, motion, if (blur == 1f) 0f else velocity(sample.blur, 1f, sample.blurVelocity))
@@ -271,6 +272,7 @@ internal class TransitionMotion(
     private val rounding = if (opening) center else SpringMotion(1.0, .375 - .025 * y)
     private val opacity = if (opening) SpringMotion(1.0, .30) else SpringMotion(1.0, .45)
     private val background = SpringMotion(.95, if (opening) .30 else .45)
+    private val rotation get() = if (opening) openRotation else closeRotation
     val duration = when {
         overview -> .79f
         opening -> .55f
@@ -319,10 +321,13 @@ internal class TransitionMotion(
         }
         val alpha = origin.alpha + (to.alpha - origin.alpha) * opacityProgress +
             motion.alpha * opacity.impulse(seconds) * speed
+        val angle = if (origin.rotation == to.rotation && motion.rotation == 0f) to.rotation else {
+            rotation.position(seconds, origin.rotation, to.rotation, motion.rotation * speed)
+        }
         return WindowPose(
             origin.x + (to.x - origin.x) * position + motion.x * moveTime,
             origin.y + (to.y - origin.y) * position + motion.y * moveTime,
-            w, h, h / w, corners, alpha.coerceIn(0f, 1f),
+            w, h, h / w, corners, alpha.coerceIn(0f, 1f), angle,
         )
     }
 
@@ -335,6 +340,11 @@ internal class TransitionMotion(
     private fun amount(spring: SpringMotion, t: Float): Float {
         val progress = if (t >= duration) 1f else spring.progress(t)
         return if (opening) progress else 1f - progress
+    }
+
+    private companion object {
+        val openRotation = SpringMotion(1.1, .30)
+        val closeRotation = SpringMotion(.82, .50)
     }
 }
 
@@ -462,8 +472,9 @@ internal class RecentLayout(
     private val compact = wide || landscape
     private val perspective = if (compact) 8f * .75714284f else 8f
     private val step = if (compact) .11f else .125f
-    // The key bar insets the card but preserves the stack's vanishing point.
-    private val perspectiveScale = if (keyStack) .7f else scale
+    // StackListLayoutCalculator retains the phone's .70 projection even
+    // when the landscape card is drawn at .50 of the window size.
+    private val perspectiveScale = if (stack && !wide) .7f else scale
     private val baseline = (1f - perspectiveScale) * .5f + .087064676f * (perspective / 8f)
     private val origin = ln(baseline) / perspective
 

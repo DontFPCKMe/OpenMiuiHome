@@ -24,6 +24,10 @@ internal class AnimationTarget(private val remote: Parcelable) {
     private val type = remote.javaClass
     val leash = type.getField("leash").get(remote) as SurfaceControl
     val bounds = type.getField("screenSpaceBounds").get(remote) as Rect
+    val displayRotation: Int get() = runCatching {
+        val config = type.getField("windowConfiguration").get(remote)
+        config.javaClass.getMethod("getRotation").invoke(config) as Int
+    }.getOrDefault(-1)
     val task = type.getField("taskInfo").get(remote) as? ActivityManager.RunningTaskInfo
     val id = type.getField("taskId").getInt(remote)
     val mode = type.getField("mode").getInt(remote)
