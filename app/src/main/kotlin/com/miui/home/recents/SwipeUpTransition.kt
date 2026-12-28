@@ -803,6 +803,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             app.wallpaperMotion.animateTo(WallpaperMotion.HOME)
             val finalGoal = if (mini) Destination.HOME else Destination.APP
             destination = finalGoal
+            val durationScale = app.state.value?.durationScale ?: 1f
+            // Retarget the workspace spring at release. The dock's shade
+            // alone cannot drive the full-screen scene filter.
+            if (mini) app.transitions.motion.begin(motionKey, source, away = false, durationScale = durationScale)
             val end = WindowPose.frame(target.bounds, target.radius, 1f)
             val spring = SpringMotion(.88, if (mini) .36 else .40)
             val start = source.pose
@@ -810,7 +814,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val duration = if (mini) .57f else .64f
             val animator = ValueAnimator.ofFloat(0f, duration)
             finishAnimation = animator
-            animator.duration = (1000f * duration * (app.state.value?.durationScale ?: 1f)).toLong()
+            animator.duration = (1000f * duration * durationScale).toLong()
             animator.interpolator = LinearInterpolator()
             animator.addUpdateListener {
                 val t = it.animatedValue as Float
@@ -1324,10 +1328,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             released = true
             requestedSlide?.ready?.invoke()
             requestedSlide = null
-            clearDock()
             stopFollowing()
             clearPreview()
-            app.transitions.motion.clear(motionKey)
+            if (docking && destination == Destination.HOME) app.transitions.motion.finishReturn(motionKey)
+            else app.transitions.motion.clear(motionKey)
             app.systemUi.finishReturn(statusTarget)
             app.transitions.endRecents(runner)
             if (runner.owner === this) runner.owner = null
@@ -1339,6 +1343,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 session = null
                 RecentsNavigation.update(runner, RecentsNavigation.IDLE)
             }
+            clearDock()
             stopAnimator()
             transaction?.let { tx ->
                 releaseFlight()
