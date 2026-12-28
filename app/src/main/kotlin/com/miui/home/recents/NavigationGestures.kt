@@ -87,7 +87,7 @@ class NavigationGestures(
     private val slop = ViewConfiguration.get(service).scaledTouchSlop
     private val feedback by lazy { GestureFeedback(service) }
     private val backNavigation by lazy {
-        runCatching { BackNavigation(service.resources) }.onFailure { Log.w(TAG, "No predictive back service", it) }.getOrNull()
+        runCatching { BackNavigation() }.onFailure { Log.w(TAG, "No predictive back service", it) }.getOrNull()
     }
     private val swipe = SwipeUpTransition(service, showOverview)
     private val recentsInput = RecentsInput(service) {
@@ -678,7 +678,7 @@ class NavigationGestures(
                     reset()
                     return false
                 }
-                val enough = if (bottom) up > slop || abs(dx) > 2 * slop else inward >= 20f && inward >= abs(up) / 2f
+                val enough = if (bottom) up > slop || abs(dx) > 2 * slop else inward >= 8f * density && inward >= abs(up) / 2f
                 if (!enough) return false
                 if (!takePointers()) {
                     reset()
@@ -778,12 +778,19 @@ class NavigationGestures(
                 switcher.release(abs(dx) > 65 * density && abs(dx) > up * 1.2f, velocity?.xVelocity ?: 0f)
             } else if (committed && !corner) {
                 val elapsed = event.eventTime - event.downTime
+                if (!bottom) {
+                    val invoke = shouldCommitBack(inward, density, elapsed)
+                    backNavigation?.move(x, y, invoke)
+                    if (invoke) back()
+                    reset()
+                    return handled
+                }
                 val idle = event.eventTime - lastMotion
                 if (trackingSwipe && !(draggingHome && holding)) tail.advance(event.eventTime)
                 val paused = up >= safeArea && (holding || abs(lastY - y) <= slop && tail.settled())
                 velocity?.computeCurrentVelocity(1000)
                 val speed = if (idle >= 40L) 0f else -(velocity?.yVelocity ?: 0f) / density
-                val overview = bottom && flags and 128L == 0L && if (draggingHome && holding) {
+                val overview = flags and 128L == 0L && if (draggingHome && holding) {
                     val sideSpeed = if (idle >= 40L) 0f else (velocity?.xVelocity ?: 0f) / density
                     tail.releaseHomeHold(up, safeArea, speed, sideSpeed,
                         service.resources.configuration.smallestScreenWidthDp >= 600)
@@ -791,7 +798,7 @@ class NavigationGestures(
                     paused && entersOverview(up / density, speed, elapsed, idle >= 40L, draggingHome)
                 }
                 if (overview) signalOverview()
-                if (BuildConfig.DEBUG && bottom) Log.d(TAG, "End swipe: elapsed=$elapsed idle=$idle up=${up.toInt()} " +
+                if (BuildConfig.DEBUG) Log.d(TAG, "End swipe: elapsed=$elapsed idle=$idle up=${up.toInt()} " +
                     "speed=${speed.toInt()} pause=$paused overview=$overview fromHome=$draggingHome " +
                     "hold=$holding releaseGap=${tail.verticalGap}")
                 val goal = when {
@@ -813,9 +820,8 @@ class NavigationGestures(
                 trackingSwipe = false
                 if (!transferred) {
                     when {
-                        !bottom && shouldCommitBack(inward, density, event.eventTime - event.downTime) -> back()
-                        bottom && overview -> showOverview()
-                        bottom && goal == SwipeUpTransition.Destination.HOME -> home()
+                        overview -> showOverview()
+                        goal == SwipeUpTransition.Destination.HOME -> home()
                     }
                 }
             }

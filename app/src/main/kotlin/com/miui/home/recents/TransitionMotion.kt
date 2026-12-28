@@ -25,15 +25,10 @@ internal fun backPull(distanceDp: Float): Float {
 internal fun shouldCommitBack(distance: Float, density: Float, timeMillis: Long): Boolean =
     distance > 55f * density || distance >= 20f && distance / timeMillis.coerceAtLeast(1L) > 2f
 
-// BackTouchTracker normalizes motion to the window. The edge arrow reaches
-// its commit threshold much sooner than the app completes its preview.
-internal fun predictiveBackProgress(distance: Float, width: Float, linear: Float, factor: Float): Float {
-    if (distance <= 0f || width <= 0f) return 0f
-    if (distance >= width) return 1f
-    val initial = linear + (width - linear) * factor
-    val target = if (distance <= linear) initial else initial + (distance - linear) * (1f - factor)
-    return (distance / target).coerceIn(0f, 1f)
-}
+// MiuiBackGestureHook dispatches explicit shell progress against the full
+// display width, even when the system tracker uses a nonlinear threshold.
+internal fun predictiveBackProgress(distance: Float, width: Float): Float =
+    (distance / width.coerceAtLeast(1f)).coerceIn(0f, 1f)
 
 // The first half of a vertical drag scales the task linearly. Beyond that
 // point the cubic resistance keeps the task's aspect ratio and finger anchor.
