@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<actions>
+    <action
+        type="urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/settings-open]:0:1.0"
+        deploy-property="static"
+        execution="background"
+        sync-flag="0"
+        sync-timeout="-1" />
+    <action
+        type="urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/PA-settings-open]:0:1.0"
+        deploy-property="static"
+        execution="background"
+        sync-flag="0"
+        sync-timeout="-1" />
+    <action
+        type="urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/PA-toggle]:0:1.0"
+        deploy-property="static"
+        execution="background"
+        sync-flag="0"
+        sync-timeout="-1" />
+    <action
+        type="urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/PA-query]:0:1.0"
+        deploy-property="static"
+        execution="background"
+        sync-flag="0"
+        sync-timeout="-1" />
+</actions>

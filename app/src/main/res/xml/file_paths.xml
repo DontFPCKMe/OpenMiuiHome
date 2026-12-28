@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="previews" path="previews/" />
+    <cache-path name="backup" path="backup/" />
+    <files-path name="assistant" path="images/assistant/" />
+    <cache-path name="maml_res" path="widget_edit/res/" />
+    <files-path name="maml_config" path="widget_edit/config/" />
+    <files-path name="widget_photos" path="widget_photos/" />
+</paths>

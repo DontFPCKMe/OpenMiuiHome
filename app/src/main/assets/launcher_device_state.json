@@ -1,0 +1,136 @@
+{
+    "screens": {
+        "mode": {
+            "description": "Change home screen mode, choosing from Classic,With App drawer,Lite mode",
+            "intentUri": "intent:#Intent;action=com.miui.home.action.ALL_APPS_SETTINGS;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "drawerDescription": "Include the setting items with app drawer, like app suggestions, app drawer backgrounds, group icons by color,etc.",
+            "keys": [
+                "home_screen_mode",
+                "app_suggestions",
+                "place_new_apps_on_the_home_screen",
+                "group_icons_by_color"
+            ]
+        },
+        "home": {
+            "description": "Include the setting items for home screen, like home screen mode, fill cells of uninstall apps, lock home screen layout, system navigation,etc",
+            "intentUri": "intent:#Intent;action=com.miui.home.Setting;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "keys": [
+                "swipe_down_on_the_home_screen",
+                "fill_cells_of_uninstalled_apps",
+                "lock_home_screen_layout",
+                "don't_show_text",
+                "home_screen_layout"
+            ]
+        },
+        "categories": {
+            "description": "Manage app categories with app drawer",
+            "intentUri": "intent:#Intent;action=com.miui.home.action.CATEGORY_SETTINGS;launchFlags=0x14000000;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "keys": [
+                "categorize_app"
+            ]
+        },
+        "background": {
+            "description": "Manage app drawer background settings like background color, background transparency, etc.",
+            "intentUri": "intent:#Intent;action=com.miui.home.action.DRAWER_COLOR_SETTINGS;launchFlags=0x14000000;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "keys": [
+                "app_drawer_background_transparency",
+                "app_drawer_backgrounds"
+            ]
+        },
+        "icons": {
+            "description": "This is the personalized icon setting function for HyperOS/MIUI. Its core values include adjusting icon size and modifying icon background color, suitable for scenarios where users want to create a personalized desktop visual style.",
+            "intentUri": "intent:#Intent;action=com.miui.home.action.ICON_CUSTOMIZE;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "keys": [
+                "icons",
+                "icon_size",
+                "icon_background_color"
+            ]
+        },
+        "shortcuts": {
+            "description": "This is a desktop shortcut management function for HyperOS/MIUI. Its core value is to conduct display management on the shortcuts that apps add to the desktop. It supports enabling or disabling the desktop shortcuts of various apps separately. This function is applicable to scenarios where users need to standardize the creation of app desktop shortcuts and avoid desktop clutter.",
+            "intentUri": "intent:#Intent;action=com.miui.home.settings.action.ALL_HIDE_APP_SETTINGS;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "keys": []
+        },
+        "navigation": {
+            "description": "Two System navigation options are available: Gestures and Buttons, catering to different usage habits and visual preferences.",
+            "intentUri": "intent:#Intent;action=com.miui.home.action.navigation_bar_type_settings;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "keys": [
+                "hide_full_screen_indicator"
+            ]
+        },
+        "buttons": {
+            "description": "This feature automatically disables the navigation buttons when the status bar is hidden. You can double-tap any navigation button to restore them.",
+            "intentUri": "intent:#Intent;component=com.miui.securitycore/com.miui.miinput.disablebutton.AutoDisableScreenButtonsAppListSettingsActivity;S.android.provider.extra.APP_PACKAGE=com.miui.home;end",
+            "keys": []
+        }
+    },
+    "items": {
+        "home_screen_mode": {
+            "name": "Home screen mode",
+            "purpose": "Three desktop layouts are available: Classic Mode, App Drawer Mode, and Lite Mode, catering to different users' usage habits and visual preferences."
+        },
+        "app_suggestions": {
+            "name": "App suggestions",
+            "purpose": "The app suggestions function in the app drawer can intelligently recommend frequently used or recently used apps, facilitating quick search and launch."
+        },
+        "place_new_apps_on_the_home_screen": {
+            "name": "Place new apps on the Home screen",
+            "purpose": "This function controls whether icons of newly installed apps are automatically added to the home screen. When enabled, new apps appear in both the app drawer and the home screen; when disabled, they only show up in the app drawer. (The with app drawer mode must be enabled first.)",
+            "hint": "Only available in App Drawer mode. Toggles whether new app icons appear on home screen."
+        },
+        "group_icons_by_color": {
+            "name": "Group icons by color",
+            "purpose": "This function is used to automatically group app icons in the app drawer by the dominant color of the icons. Corresponding color cards are displayed at the bottom for quick filtering, and it supports color recognition of icons of mainstream apps. (The with app drawer mode must be enabled first.)"
+        },
+        "swipe_down_on_the_home_screen": {
+            "name": "Swipe down on the Home screen",
+            "purpose": "This function is used to set the trigger action for swiping down on the home screen, providing two options: App finder, and Notification shade and Control center, to meet different needs of quickly finding apps or accessing shortcut functions.",
+            "hint": "Controls whether swipe-down opens the app search or the notification panel."
+        },
+        "fill_cells_of_uninstalled_apps": {
+            "name": "Fill cells of uninstalled apps",
+            "purpose": "This function controls the filling logic of the empty slots on the home screen after an app is uninstalled. When enabled, the system will automatically move the subsequent app icons forward to fill the desktop cells left by the uninstalled app, keeping the icons arrangement neat; when disabled, the empty slots will be retained.",
+            "hint": "Toggles whether empty icon slots are automatically filled after uninstalling an app."
+        },
+        "lock_home_screen_layout": {
+            "name": "Lock Home screen layout",
+            "purpose": "It is used to lock the positions of icons, folders and widgets, preventing accidental movement, and keeping the home screen layout fixed. It is suitable for scenarios where users pursue a neat interface or need to prevent children from performing accidental operations."
+        },
+        "don't_show_text": {
+            "name": "Don't show text",
+            "purpose": "This is a text display control function for desktop icons on HyperOS/MIUI. Its core value lies in customizing the text display status of desktop icons, providing three modes: off (display all text), anywhere (hide all text), and on widgets (display text only on widgets). It is suitable for scenarios where users pursue a minimalist desktop interface or need to clearly display icon text."
+        },
+        "home_screen_layout": {
+            "name": "Home screen layout",
+            "purpose": "This is a home screen layout setting function for HyperOS/MIUI. Its core value is to customize the grid arrangement of icons, and it is applicable to scenarios that aim to optimize the utilization rate of home screen space and the neatness of icon arrangement. You can modify the number of rows and columns of the desktop layout. It supports two column layouts, namely four columns and five columns, while the number of rows can be flexibly adjusted, and users can choose from the provided optional schemes."
+        },
+        "categorize_app": {
+            "name": "Categorize apps",
+            "purpose": "The app classification and management function of the app drawer can automatically or manually categorize apps by type, improving the efficiency of app searching."
+        },
+        "app_drawer_background_transparency": {
+            "name": "App drawer background transparency",
+            "purpose": "This function is used to adjust the background transparency of the home screen with an app drawer. It provides five transparency levels: 0% (fully transparent), 25%, 50%, 75%, and 100% (fully opaque), catering to different visual preferences. (The app drawer mode must be enabled first.)"
+        },
+        "app_drawer_backgrounds": {
+            "name": "App drawer backgrounds",
+            "purpose": "Three background modes, namely Auto, Light, and Dark, are provided for the home screen with an app drawer, adapting to different display preferences and lighting conditions (the app drawer desktop mode must be enabled first)"
+        },
+        "icons": {
+            "name": "Icon style",
+            "purpose": "This reflects the current desktop app icon style/shape on HyperOS/MIUI, such as System default, Classic, Boundless, or the name of a custom icon pack applied via the theme store. Useful for querying which icon pack or shape is currently in use."
+        },
+        "icon_size": {
+            "name": "Icon size",
+            "purpose": "This is a personalized icon size adjustment function for HyperOS/MIUI. Its core value lies in precisely customizing the size of desktop app icons via a control bar (slider). It supports continuous size adjustment (non-fixed gears), catering to different visual preferences and usage scenarios."
+        },
+        "icon_background_color": {
+            "name": "Icon background color",
+            "purpose": "This is a personalized icon background color setting function for HyperOS/MIUI. Its core value is to customize the background color of app icons, providing five fixed color options: default, blue, green, purple, and brown. It is suitable for scenarios where users want to unify the visual style of desktop icons and create a personalized desktop. Note that this function only supports system-compatible native icons and official icon packs; third-party non-adapted icons may not display the background color effect."
+        },
+        "hide_full_screen_indicator": {
+            "name": "Hide full screen indicator",
+            "purpose": "This switch controls whether the full screen indicator is hidden when full screen gestures are enabled. When turned on, the full screen indicator is hidden, the upward swipe hot zone height is reduced, and the app-switching gesture behavior is adjusted."
+        }
+    }
+}

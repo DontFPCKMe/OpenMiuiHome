@@ -1,0 +1,1363 @@
+package com.miui.home
+
+import com.miui.home.launcher.InstallProgress
+import com.miui.home.launcher.RelayDevice
+import com.miui.home.launcher.RelayTask
+import com.miui.home.launcher.mergeRelayTasks
+import com.miui.home.launcher.MirrorDesktop
+import com.miui.home.launcher.MirrorDevice
+import com.miui.home.launcher.PhonePin
+import com.miui.home.launcher.osmosis.LayoutTransfer
+import com.miui.home.launcher.osmosis.message
+import com.miui.home.model.*
+import com.miui.home.recents.DockSide
+import com.miui.home.recents.RecentFling
+import com.miui.home.recents.RecentLayout
+import com.miui.home.recents.PadTaskGrid
+import com.miui.home.recents.RecentCardPolicy
+import com.miui.home.recents.SpringMotion
+import com.miui.home.recents.WallpaperSpring
+import com.miui.home.recents.WindowCorners
+import com.miui.home.recents.WorkspaceSpring
+import com.miui.home.recents.panelCorners
+import com.miui.home.recents.scaledAround
+import com.miui.home.recents.systemShadeVisible
+import com.miui.home.ui.CornerResize
+import com.miui.home.ui.EditZoom
+import com.miui.home.ui.dampedPinchScale
+import com.miui.home.ui.editProjection
+import com.miui.home.ui.FolderLayout
+import com.miui.home.ui.FolderMotion
+import com.miui.home.ui.Geometry
+import com.miui.home.ui.UnlockProjection
+import com.miui.home.ui.folderCellBounds
+import com.miui.home.ui.FolderSlots
+import com.miui.home.ui.stackPose
+import com.miui.home.ui.StackFrame
+import com.miui.home.ui.StackLayout
+import com.miui.home.ui.stackStep
+import androidx.compose.ui.geometry.Offset
+import com.miui.home.recents.WindowPose
+import com.miui.home.recents.WindowSample
+import com.miui.home.recents.dockSide
+import com.miui.home.recents.entersOverview
+import com.miui.home.recents.GestureTail
+import com.miui.home.recents.HomeHoldMotion
+import com.miui.home.recents.leavesHomeHold
+import com.miui.home.recents.surfaceParameters
+import com.miui.home.recents.windowOpacity
+import com.miui.home.ui.dragPageTarget
+import com.miui.home.recents.SwitchHistory
+import com.miui.home.recents.TransitionMotion
+import com.miui.home.recents.TaskFocus
+import com.miui.home.recents.DividerFade
+import com.miui.home.recents.SplitPlacement
+import com.miui.home.recents.NavTrigger
+import com.miui.home.recents.swipeTaskScale
+import com.miui.home.recents.padSwipeTaskScale
+import com.miui.home.recents.PadDockPull
+import com.miui.home.ui.tabletIconPixels
+import com.miui.home.ui.tabletWidgetScale
+import com.miui.home.recents.backPull
+import com.miui.home.recents.shouldCommitBack
+import com.miui.home.widget.MamlExpression
+import com.miui.home.widget.MamlSize
+import com.miui.home.widget.WidgetRetry
+import com.miui.home.widget.DeliveryData
+import com.miui.home.widget.Suggestion
+import com.miui.home.widget.Keyframe
+import com.miui.home.widget.interpolate
+import org.junit.Assert.*
+import org.junit.Test
+import kotlin.random.Random
+
+class WorkspaceTest {
+    private val phone = Grid(4, 7)
+    private fun item(id: Long, x: Int, y: Int = 0, page: Long = 1) =
+        Item(id, "App $id", cell = Cell(page, x, y))
+
+    private fun assertConsistent(space: Workspace) {
+        val ids = space.items.map { it.id }
+        assertEquals(ids.size, ids.distinct().size)
+        assertTrue(space.defaultScreen in space.screens)
+        assertEquals(space.screens.size, space.screens.distinct().size)
+        val top = space.items.filter { it.onDesktop || it.inDock }
+        for (entry in top) {
+            assertTrue(entry.toString(), entry.fits(space.grid))
+            if (entry.onDesktop) assertTrue(entry.cell.screen in space.screens)
+            assertFalse(top.any { it.id != entry.id && it.overlaps(entry) })
+        }
+        val dock = space.children(HOTSEAT)
+        assertEquals(dock.indices.toList(), dock.map { it.cell.x })
+        for (child in space.items.filter { it.cell.container > 0 }) {
+            val parent = top.single { it.id == child.cell.container }
+            assertTrue(child.isShortcut && parent.isFolder || child.isWidget && parent.isStack)
+        }
+    }
+
+    @Test
+    fun emptyPagesRetainOneScreenPerTypeAndReassignTheDefault() {
+        val model = Workspace(phone, listOf(7L, 10L, 12L, 18L, 19L),
+            items = listOf(item(3, 0, page = 12), item(4, 0, page = 18).copy(type = ItemType.PROGRESS)),
+            defaultScreen = 10L, screenMetadata = mapOf(7L to ScreenMetadata(null, QUICK_CALL_SCREEN),
+                10L to ScreenMetadata("blank", 0)))
+        assertFalse(model.canDeletePage(7L))
+        assertFalse(model.canDeletePage(18L))
+        assertTrue(model.canDeletePage(10L))
+        val cleaned = model.trimPages()
+        assertEquals(listOf(7L, 12L, 18L), cleaned.screens)
+        assertEquals(12L, cleaned.defaultScreen)
+        assertEquals(setOf(7L), cleaned.screenMetadata.keys)
+        assertSame(cleaned, cleaned.trimPages())
+        assertSame(cleaned, cleaned.deleteEmptyPage(12L))
+        val empty = model.copy(items = emptyList()).trimPages()
+        assertEquals(listOf(7L, 10L), empty.screens)
+        assertFalse(empty.canDeletePage(10L))
+        assertEquals(18L, cleaned.remove(setOf(3L), false).defaultScreen)
+        assertEquals(model.deleteEmptyPage(10L).deleteEmptyPage(19L), cleaned)
+        assertConsistent(cleaned)
+    }
+
+    @Test
+    fun stockFoldersKeepTheirRowMetadataAndOrder() {
+        assertEquals(3, layoutPosition("-4", 7))
+        assertEquals(0, layoutPosition("-4", 4))
+        assertEquals(2, layoutPosition("2", 6))
+        assertEquals(-1, layoutPosition(null, 5))
+        val folder = item(82, 0).copy(type = ItemType.DENSE_FOLDER, spanX = 2, spanY = 2)
+        val members = (0..12).map { n ->
+            item(n + 100L, n).copy(cell = Cell(-1, n, n / 3, 82), attributes = mapOf("iconType" to "0"))
+        }
+        val layout = Workspace(phone, items = members.reversed() + folder).arrange()
+        val pending = members[3].copy(type = ItemType.PROGRESS)
+        val shortcut = members[6].copy(type = ItemType.DEEP_SHORTCUT)
+        val restored = HomeState(layout.copy(items = listOf(folder, members.first(), shortcut, pending)))
+        assertEquals(listOf(pending, shortcut), Catalog(emptyList()).visibleChildren(restored, folder.id))
+        assertEquals(3, restored.workspace.children(folder.id).size)
+        assertEquals(listOf(2, 52, 51, 21, 22, 53, 54), FolderStyle.choices(false).map { it.type })
+        assertEquals(listOf(2, 21, 22, 55, 56), FolderStyle.choices(true).map { it.type })
+        for (style in FolderStyle.choices(true)) {
+            val resized = layout.resize(82, style.columnsOnGrid(true), style.rowsOnGrid(true), style.type)
+            val saved = resized.arrange().items.single { it.isFolder }
+            assertEquals(if (style.columns >= 5) 2 else 1, saved.spanX)
+            assertEquals(1, saved.spanY)
+            assertEquals(style.type, saved.type)
+            assertEquals(members, resized.children(82))
+        }
+        for (style in listOf(FolderStyle.Ten, FolderStyle.Eighteen, FolderStyle.TabletTen, FolderStyle.TabletEighteen)) {
+            val large = layout.resize(82, style.spanX, style.spanY, style.type)
+            assertEquals(members, large.arrange().children(82))
+            assertEquals(style.type, large.items.single { it.isFolder }.type)
+            assertConsistent(large)
+        }
+        assertEquals(members, layout.children(82))
+        assertEquals(layout, layout.arrange())
+        val reordered = layout.move(103, Cell(-1, 8, 0, 82))
+        assertEquals(103L, reordered.children(82)[8].id)
+        assertEquals(members.associate { it.id to it.cell.y }, reordered.children(82).associate { it.id to it.cell.y })
+        assertEquals(layout, reordered.move(103, Cell(-1, 3, 0, 82)))
+        val fromAnotherPage = reordered.copy(screens = listOf(1L, 2L),
+            items = reordered.items + item(24, 0, page = 2) + item(25, 1, page = 2))
+        val combined = fromAnotherPage.moveSelection(24, setOf(24, 25), Cell(-1, 4, 0, 82), true)
+        assertEquals(listOf(24L, 25L), combined.children(82).drop(4).take(2).map { it.id })
+        assertEquals(listOf(1L), combined.screens)
+        val moved = combined.moveSelection(24, setOf(24, 25), Cell(2, 1, 3), false)
+        assertEquals(listOf(1L, 2L), moved.screens)
+        assertEquals(reordered.children(82), moved.children(82))
+        assertEquals(2, moved.items.count { it.cell.screen == 2L })
+        assertConsistent(moved)
+    }
+
+    @Test
+    fun convertingFoldersKeepsOtherCellsAndSearchesTheLastPageBeforeAddingOne() {
+        val grid = Grid(4, 6)
+        val folder = item(1, 3, 5).copy(type = ItemType.FOLDER)
+        val first = (0..22).map { item(10L + it, it % 4, it / 4) }
+        val last = (0..9).map { item(100L + it, it % 4, it / 4, 3) }
+        val full = Workspace(grid, listOf(1L, 2L, 3L), listOf(folder) + first + last)
+        fun expand(layout: Workspace) = layout.convertFolder(folder.id, FolderStyle.TabletTen, true).also {
+            assertConsistent(it)
+            assertEquals(layout.items.filterNot(Item::isFolder), it.items.filterNot(Item::isFolder))
+        }.items.single(Item::isFolder)
+        assertEquals(Cell(3, 2, 2), expand(full).cell)
+        assertEquals(Cell(1, 2, 5), expand(full.copy(items = full.items - first.last())).cell)
+        assertEquals(Cell(1, 2, 4), expand(full.copy(items = full.items - first.slice(18..19).toSet())).cell)
+        assertEquals(Cell(4, 0, 0), expand(full.copy(items = full.items + item(60, 2, 2, 3).copy(spanX = 2, spanY = 4) +
+            item(61, 0, 3, 3).copy(spanX = 2, spanY = 3))).cell)
+    }
+
+    @Test
+    fun folderCreationMoveOutAndCollapsePreserveAppIdentity() {
+        val space = Workspace(phone, items = listOf(item(1, 0), item(2, 1), item(3, 2)))
+        val grouped = space.move(1, Cell(1, 1, 0))
+        val folder = grouped.items.single { it.isFolder }
+        assertEquals(listOf(2L, 1L), grouped.children(folder.id).map { it.id })
+        val expanded = grouped.resize(folder.id, 2, 2, ItemType.LARGE_FOLDER)
+        val three = expanded.move(3, Cell(1, 1, 0))
+        assertEquals(3, three.children(folder.id).size)
+        val two = three.move(1, Cell(2, 2, 3))
+        assertEquals(listOf(1L, 2L), two.screens)
+        val collapsed = two.remove(setOf(2L), false)
+        assertFalse(collapsed.items.any { it.isFolder })
+        assertEquals(folder.cell, collapsed.items.single { it.id == 3L }.cell)
+        assertEquals(setOf(1L, 3L), collapsed.items.mapTo(mutableSetOf()) { it.id })
+        assertConsistent(collapsed)
+    }
+
+    @Test
+    fun swappingAndDockInsertionWorkWithFullPages() {
+        val layout = Workspace(Grid(2, 2), items = listOf(item(1, 0), item(2, 1), item(3, 0, 1), item(4, 1, 1)))
+        val swapped = layout.move(1, Cell(1, 1, 1), combine = false)
+        assertEquals(Cell(1, 0, 0), swapped.items.first { it.id == 4L }.cell)
+        val dock = swapped.move(1, Cell(0, 0, 0, HOTSEAT)).move(4, Cell(0, 0, 0, HOTSEAT))
+        assertEquals(listOf(4L, 1L), dock.children(HOTSEAT).map { it.id })
+        val reordered = dock.move(1, Cell(0, 0, 0, HOTSEAT))
+        assertEquals(listOf(1L, 4L), reordered.children(HOTSEAT).map { it.id })
+        assertConsistent(reordered)
+    }
+
+    @Test
+    fun resizingAtAnEdgeDoesNotOverwriteWidgetsOrNearbyApps() {
+        val clock = item(1, 0).copy(type = ItemType.MAML, spanX = 4, spanY = 2, widgetId = 4701)
+        val widget = item(2, 3, 6).copy(type = ItemType.WIDGET, widgetId = 11)
+        val original = Workspace(phone, items = listOf(clock, widget, item(3, 2, 5)))
+        assertEquals(Cell(1, 0, 2), original.searchWidgetSlot())
+        val blocked = original.copy(screens = listOf(1, 2), items = original.items +
+            (2..4).map { row -> item(10L + row, row % phone.columns, row) })
+        assertNull(blocked.searchWidgetSlot())
+        val resized = original.resize(2, 2, 2)
+        assertEquals(Cell(1, 2, 5), resized.items.first { it.id == 2L }.cell)
+        assertEquals(resized, resized.move(2, Cell(0, 1, 0, HOTSEAT)))
+        assertEquals(clock, resized.items.first { it.id == 1L })
+        assertEquals(3, resized.items.size)
+        val shifted = resized.move(1, Cell(1, 0, 1))
+        assertEquals(Cell(1, 0, 1), shifted.items.first { it.id == 1L }.cell)
+        assertConsistent(shifted)
+        assertConsistent(resized)
+    }
+
+    @Test
+    fun shrinkingTheGridPlacesOverflowNextToItsSourceAndKeepsIntentionalGaps() {
+        val old = Workspace(Grid(5, 9), listOf(1, 2, 3), listOf(
+            item(8, 4, 8), item(2, 3, 3).copy(spanX = 2, spanY = 2, type = ItemType.WIDGET),
+            item(3, 2, 6), item(4, 1, 1, 2), item(5, 4, 0, 3), item(6, 0, 5, 3),
+        ))
+        val resized = old.changeGrid(phone)
+        assertConsistent(resized)
+        assertEquals(listOf(1L, 4L, 2L, 3L, 5L), resized.screens)
+        val cells = resized.items.associate { it.id to it.cell }
+        assertEquals(Cell(4, 0, 0), cells[2])
+        assertEquals(Cell(4, 2, 0), cells[8])
+        assertEquals(Cell(5, 0, 0), cells[5])
+        assertEquals(Cell(1, 2, 6), cells[3])
+        assertEquals(Cell(2, 1, 1), cells[4])
+        val wider = resized.changeGrid(old.grid)
+        assertEquals(cells, wider.items.associate { it.id to it.cell })
+    }
+
+    @Test
+    fun reflowPreservesItemsAndNeverOverlapsAcrossSupportedGridSizes() {
+        val seed = Random(37)
+        var layout = Workspace(phone, items = (1..130).map { i ->
+            val widget = i % 11 == 0
+            item(i.toLong(), seed.nextInt(-1, 8), seed.nextInt(-1, 9)).copy(
+                spanX = if (widget) 2 else 1, spanY = if (widget) 2 else 1,
+                type = if (widget) ItemType.WIDGET else ItemType.APP
+            )
+        }).arrange()
+        repeat(60) {
+            val grid = Grid(seed.nextInt(3, 8), seed.nextInt(4, 12))
+            layout = layout.changeGrid(grid)
+            val entry = layout.items.random(seed)
+            val target = Cell(layout.screens.random(seed), seed.nextInt(grid.columns), seed.nextInt(grid.rows))
+            layout = layout.move(entry.id, target, combine = false)
+            assertEquals((1L..130L).toSet(), layout.items.mapTo(hashSetOf()) { it.id })
+            assertConsistent(layout)
+        }
+    }
+
+    @Test
+    fun iconSliderAndSystemMetadataUseTheSamePiecewisePercentage() {
+        for (grid in listOf(Grid(3, 5), phone, Grid(5, 9))) {
+            val state = HomeState(Workspace(grid))
+            assertEquals(.5f, state.iconProgress)
+            assertEquals(.52f, state.iconScaleAt(0f), .000001f)
+            assertEquals(state.defaultScale, state.iconScaleAt(.5f))
+            assertEquals(state.maximumScale, state.iconScaleAt(1f), .000001f)
+            for (step in 0..100) {
+                val progress = step / 100f
+                val restored = state.setting(Preference.SCALE, state.iconScaleAt(progress).toString())!!
+                assertEquals(progress, restored.iconProgress, .00001f)
+            }
+        }
+    }
+
+    @Test
+    fun autoFillOnlyAdvancesOccupiedSlotsFollowingEachUninstall() {
+        val widget = item(9, 0, 1).copy(type = ItemType.WIDGET, spanX = 2, spanY = 2)
+        val grid = Workspace(phone, listOf(1, 4), listOf(
+            item(1, 1), item(2, 3), widget, item(3, 3, 1), item(4, 2, 3), item(5, 3, 5),
+            item(6, 2, 3, page = 4)
+        ))
+        val result = grid.remove(setOf(2, 4), compact = true)
+        val cells = result.items.associate { it.id to it.cell }
+        assertEquals(Cell(1, 1, 0), cells[1])
+        assertEquals(Cell(1, 3, 0), cells[3])
+        assertEquals(Cell(1, 3, 1), cells[5])
+        assertEquals(Cell(4, 2, 3), cells[6])
+        assertEquals(widget.cell, cells[9])
+        assertEquals(grid.items.filterNot { it.id == 9L }.toSet(), grid.remove(setOf(9), true).items.toSet())
+        assertConsistent(result)
+    }
+
+    @Test
+    fun themeIconConversionFindsVacanciesWithoutMovingNeighbors() {
+        val grid = Grid(4, 4)
+        val initial = Workspace(grid, listOf(1, 2, 3), listOf(
+            item(1, 2, 2), item(2, 3, 2), item(3, 2, 3),
+            item(4, 0, 0).copy(type = ItemType.MAML, spanX = 4, spanY = 2),
+            item(5, 0, 0, 2), item(6, 0, 0, 3),
+        ))
+        val first = initial.convertIconSize(setOf(1), "2x1", false, "default_large_icon_product_id", false)
+        val main = first.items.first()
+        assertEquals(Cell(1, 1, 2), main.cell)
+        assertTrue(main.isLargeIcon)
+        assertNull(main.attributes["product_id"])
+        val rotated = first.convertIconSize(setOf(1), "1x2", false, "custom", false)
+        assertEquals(Cell(1, 1, 2), rotated.items.first().cell)
+        assertEquals("custom", rotated.items.first().attributes["product_id"])
+        val full = initial.copy(items = initial.items + item(7, 0, 3) + item(8, 1, 3))
+        val expanded = full.convertIconSize(setOf(1), "2x2", false, "custom", false)
+        assertEquals(Cell(3, 1, 0), expanded.items.first().cell)
+        assertEquals(full.items.drop(1), expanded.items.drop(1))
+        val restored = expanded.convertIconSize(setOf(1), "1x1", true, null, false)
+        assertEquals("-1", restored.items.first().attributes["iconType"])
+        assertEquals(Cell(3, 1, 0), restored.items.first().cell)
+        assertConsistent(restored)
+    }
+
+    @Test
+    fun reorganizingRespectsHomeRowsSpansAndCategoryInsertionOrder() {
+        val clock = item(1, 0).copy(type = ItemType.MAML, spanX = 4, spanY = 2)
+        val fixed = item(2, 0, 3).copy(type = ItemType.WIDE_FOLDER, spanX = 2)
+        val children = listOf(item(3, 0), item(4, 1)).map { it.copy(cell = it.cell.copy(container = fixed.id, screen = -1)) }
+        val space = Workspace(phone, listOf(1, 2), listOf(clock, fixed, item(5, 2, 3), item(6, 3, 3),
+            item(7, 0, 2, 2), item(8, 1, 2, 2)) + children)
+        val page = space.alignScreen(1)
+        assertEquals(space, page)
+        val other = space.alignScreen(2, rtl = true)
+        assertEquals(Cell(2, 3, 0), other.items.single { it.id == 8L }.cell)
+        val packed = space.organizeAll()
+        assertEquals(listOf(1L), packed.screens)
+        for (i in 0..3) assertEquals(Cell(1, i, 2), packed.items.single { it.id == i + 5L }.cell)
+        val grouped = space.organizeAll(mapOf(5L to "Tools", 6L to "Tools", 7L to "Tools", 8L to "Travel"))
+        val folder = grouped.items.single { it.type == ItemType.FOLDER }
+        assertEquals(listOf(7L, 5L, 6L), grouped.children(folder.id).map(Item::id))
+        assertEquals(Cell(1, 1, 2), grouped.items.single { it.id == 8L }.cell)
+        assertEquals(children, grouped.children(fixed.id))
+        assertTrue(fixed in grouped.items && clock in grouped.items)
+        assertConsistent(grouped)
+    }
+
+    @Test
+    fun restoredShortcutsFollowTheLastAnchorAndSkipEveryCoveredCell() {
+        val app = item(0, 0)
+        fun restore(vararg cells: Item): Workspace {
+            val layout = Workspace(phone, screens = listOf(1L, 2L, 3L), items = cells.toList())
+            return layout.appendItem(app).also(::assertConsistent)
+        }
+        val widget = item(41, 0, 4, page = 3).copy(type = ItemType.MAML, spanX = 4, spanY = 2)
+        assertEquals(Cell(3, 0, 6), restore(widget).items.last().cell)
+        assertEquals(Cell(3, 3, 6), restore(widget, item(7, 2, 6, page = 3)).items.last().cell)
+        assertEquals(Cell(4, 0, 0), restore(widget, item(7, 3, 6, page = 3)).items.last().cell)
+        assertEquals(Cell(3, 2, 4), restore(widget.copy(spanX = 2)).items.last().cell)
+    }
+
+    @Test
+    fun gadgetRowsKeepTheirKindsAndMigrateLocalWidgetsInEveryLayout() {
+        val clock = Item(1, "Clock", type = 1001, spanX = 4, spanY = 2)
+        val weather = Item(2, "Weather", type = 1002, spanX = 2, spanY = 2)
+        val clear = Item(3, "Clear", type = 5, widgetId = 12)
+        val search = Item(4, "Search", type = 5, widgetId = 21)
+        val frame = Item(5, "Frame", type = 1002, widgetId = 17)
+        val layout = Workspace(phone, items = listOf(clock, weather, clear, search, frame))
+        val before = HomeState(layout, savedLayouts = mapOf("drawer" to layout))
+        val upgraded = before.upgradeBuiltIns().remapWidgets(mapOf(6 to 800, 12 to 807))
+        assertEquals(upgraded.workspace, upgraded.savedLayouts.getValue("drawer"))
+        val items = upgraded.workspace.items
+        assertEquals(6, items[0].widgetId)
+        assertEquals("2x4", items[0].gadget?.clockSize)
+        assertEquals(ItemType.WEATHER, items[1].type)
+        assertEquals(listOf(clear, search, frame), items.drop(2))
+        assertTrue(clear.gadget?.clearButton == true && clear.gadget?.clockSize == null)
+        assertTrue(search.gadget?.searchBar == true && search.gadget?.clockSize == null)
+        assertTrue(frame.isWidgetPlaceholder)
+        assertEquals(upgraded, upgraded.upgradeBuiltIns())
+    }
+
+    @Test
+    fun splitBackdropFinishesEarlyOnCloseAndReversesContinuously() {
+        val close = DividerFade(.7f, 0f, closing = true)
+        assertEquals(.7f, close.alpha(0), 0f)
+        assertTrue(close.alpha(5) > 0f)
+        assertEquals(0f, close.alpha(6), 0f)
+        val resume = DividerFade(close.alpha(3), 1f, closing = false)
+        assertEquals(close.alpha(3), resume.alpha(0), 0f)
+        assertEquals(1f, resume.alpha(DividerFade.STEPS), 0f)
+        assertTrue((0 until DividerFade.STEPS).all { resume.alpha(it) <= resume.alpha(it + 1) })
+        val full = androidx.compose.ui.geometry.Rect(0f, 0f, 1200f, 2800f)
+        val top = full.copy(bottom = 1390f)
+        val bottom = full.copy(top = 1410f)
+        val placement = SplitPlacement(WindowPose(600f, 950f, 600f, 1400f, 1400f / 600f, .03f, 1f), full)
+        assertEquals(.5f, placement.scale, .0001f)
+        assertEquals(250f, placement.screenY(top.top), 0f)
+        assertEquals(955f, placement.screenY(bottom.top), 0f)
+        assertEquals(1650f, placement.screenY(bottom.bottom), 0f)
+        val corners = WindowCorners(72f, 74f, 80f, 78f)
+        assertEquals(WindowCorners(72f, 74f, 0f, 0f), placement.radii(top, corners))
+        assertEquals(WindowCorners(0f, 0f, 80f, 78f), placement.radii(bottom, corners))
+        assertEquals(WindowCorners(72f, 0f, 0f, 78f), placement.radii(full.copy(right = 589f), corners))
+    }
+
+    @Test
+    fun keyboardTaskSelectionFollowsIdentityAndGridDirection() {
+        val ids = listOf(90, 81, 75, 24, 16)
+        val last = TaskFocus(4).resolve(ids)
+        val first = last.move(android.view.KeyEvent.KEYCODE_TAB, false, ids.size, 3, false)
+        assertEquals(0, first.index)
+        assertEquals(4, first.move(android.view.KeyEvent.KEYCODE_TAB, true, ids.size, 3, false).index)
+        val down = first.move(android.view.KeyEvent.KEYCODE_DPAD_DOWN, false, ids.size, 3, false)
+        assertEquals(3, down.index)
+        val rtl = down.move(android.view.KeyEvent.KEYCODE_DPAD_LEFT, false, ids.size, 3, true).resolve(ids)
+        assertEquals(16, rtl.taskId)
+        assertEquals(2, rtl.resolve(listOf(37, 72, 16, 52)).index)
+        assertEquals(37, rtl.resolve(listOf(37)).taskId)
+        val left = first.move(android.view.KeyEvent.KEYCODE_DPAD_LEFT, false, ids.size, 1, false, padGrid = true)
+        assertEquals(2, left.index)
+        assertEquals(3, left.move(android.view.KeyEvent.KEYCODE_DPAD_DOWN, false, ids.size, 1, false, true).index)
+        assertEquals(4, left.move(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, false, ids.size, 1, true, true).index)
+        assertEquals(last, last.move(android.view.KeyEvent.KEYCODE_DPAD_DOWN, false, ids.size, 1, false, true))
+        assertEquals("VoiceAssistantScreenRecognizer", NavTrigger.LONG_PRESS.defaultAction(false, 4))
+        assertEquals("VoiceAssistantVoiceInput", NavTrigger.LONG_PRESS.defaultAction(false, 5))
+        assertEquals("launch_google_search", NavTrigger.LONG_PRESS.defaultAction(true, 6))
+        assertEquals("VoiceAssistant", NavTrigger.DOUBLE_TAP.defaultAction(false, 5))
+    }
+
+    @Test
+    fun marketIconsAndLinksRespectIndependentValidityWindows() {
+        val rule = MarketIconEntry("1:4", "example.package", "icon.png", 10L, 80L, "example://start", 12L, 55L, 7L)
+        assertFalse(rule.showsIcon(10L))
+        assertTrue(rule.showsIcon(11L))
+        assertFalse(rule.showsIcon(80L))
+        assertFalse(rule.acceptsLink(12L, 10L))
+        assertFalse(rule.acceptsLink(13L, 7L))
+        assertTrue(rule.acceptsLink(13L, 8L))
+        assertFalse(rule.acceptsLink(55L, 8L))
+    }
+
+    @Test
+    fun suggestionsRespectReservedSlotsAndExcludeExistingIcons() {
+        val available = ('a'..'o').map { it.toString() }.toSet()
+        val excluded = setOf("d", "a")
+        val data = DeliveryData(
+            apps = listOf("a", "b", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l").map { Suggestion(it) },
+            placements = mapOf(8 to listOf(Suggestion("o")), 4 to listOf(Suggestion("missing"), Suggestion("i"))),
+        )
+        fun packages(data: DeliveryData, medium: Boolean) =
+            data.recommendations(medium, available, excluded).map { it.packageName }
+        assertEquals(listOf("b", "c", "i", "o"), packages(data, false))
+        assertEquals(listOf("b", "c", "e", "i", "f", "g", "h", "o", "j", "k"), packages(data, true))
+        val owner = Item(9, "Suggestions", type = 23, spanX = 4, spanY = 2)
+        assertTrue(owner.isWidget && !owner.isShortcut)
+        assertEquals(9, packages(data.copy(cards = listOf(owner)), true).size)
+    }
+
+    @Test
+    fun stackedWidgetsRetainTheirRealHostIdsWhenRotatedAndUnpacked() {
+        val items = listOf(
+            item(10, 0).copy(type = ItemType.WIDGET, spanX = 2, spanY = 2, widgetId = 21),
+            item(11, 2).copy(type = ItemType.WIDGET, spanX = 2, spanY = 2, widgetId = 22),
+            item(12, 0, 2).copy(type = ItemType.WIDGET, spanX = 2, spanY = 2, widgetId = 23)
+        )
+        val stacked = Workspace(phone, items = items).move(10, Cell(1, 2, 0)).move(12, Cell(1, 2, 0))
+        val group = stacked.items.single { it.isStack }
+        assertEquals(listOf(23, 21, 22), stacked.children(group.id).map { it.widgetId })
+        val themes = Item(44, "Clock", type = ItemType.MAML, widgetId = 21, cell = Cell(1, 1, 4))
+        val remapped = HomeState(stacked, savedLayouts = mapOf("drawer" to stacked.copy(items = stacked.items + themes)))
+            .remapWidgets(mapOf(21 to 31, 22 to 32, 23 to 33))
+        assertEquals(listOf(33, 31, 32), remapped.workspace.children(group.id).map { it.widgetId })
+        assertEquals(21, remapped.savedLayouts.getValue("drawer").items.single { it.id == 44L }.widgetId)
+        assertFalse(remapped.ownsWidget(21))
+        assertTrue(remapped.ownsWidget(31))
+        val rows = stacked.items.encodeStackRows()
+        val cards = rows.filter { it.attributes["extendContainer"] == group.id.toString() }
+        assertEquals(3, cards.size)
+        assertTrue(cards.all { it.cell == group.cell })
+        assertEquals(listOf("2", "1", "0"), cards.map { it.attributes["sortMode"] })
+        val restored = stacked.copy(items = rows.reversed().decodeStackRows()).arrange()
+        assertEquals(stacked.children(group.id), restored.children(group.id))
+        val selected = HomeState(stacked).selectStackWidget(group.id, 10)
+        assertEquals(10L, selected.stackTop(group.id)?.id)
+        val reordered = stacked.reorderStack(group.id, 12, 2)
+        assertEquals(listOf(10L, 11L, 12L), reordered.children(group.id).map { it.id })
+        val extracted = reordered.moveOut(10, group.cell.screen)
+        assertTrue(extracted.items.single { it.id == 10L }.onDesktop)
+        val cleared = selected.copy(workspace = extracted).clearMissingStackSelections()
+        assertEquals(11L, cleared.stackTop(group.id)?.id)
+        assertTrue(cleared.preferences.keys.none { it.startsWith("widget_stack_top_id_") })
+        val edited = cleared.copy(preferences = cleared.preferences + (Preference.MEMORY to "true"))
+        val undo = edited.restoreOrganization(selected)
+        assertEquals(10L, undo.stackTop(group.id)?.id)
+        assertTrue(undo.enabled(Preference.MEMORY))
+        assertEquals(stacked, undo.workspace)
+        val inserted = extracted.addToStack(group.id, items.first().copy(widgetId = 40))
+        assertEquals(listOf(40, 22, 23), inserted.children(group.id).map { it.widgetId })
+        assertSame(inserted, inserted.addToStack(group.id, items.first().copy(widgetId = 40)))
+        assertConsistent(inserted)
+        val rotated = stacked.rotateStack(group.id, 1)
+        assertEquals(listOf(21, 22, 23), rotated.children(group.id).map { it.widgetId })
+        assertConsistent(rotated)
+        val one = rotated.removeStackMember(group.id, 10).removeStackMember(group.id, 11)
+        assertEquals(23, one.children(group.id).single().widgetId)
+        assertSame(one, one.removeStackMember(group.id, 11))
+        val collapsed = one.finishStackEdit(group.id)
+        assertEquals(group.cell, collapsed.items.single().cell)
+        assertEquals(23, collapsed.items.single().widgetId)
+        assertSame(collapsed, collapsed.finishStackEdit(group.id))
+        val exposed = rotated.remove(setOf(10L, 11L), false)
+        assertEquals(23, exposed.items.single().widgetId)
+        val unpacked = rotated.unpack(group.id)
+        assertEquals(setOf(21, 22, 23), unpacked.items.mapTo(hashSetOf()) { it.widgetId })
+        assertConsistent(unpacked)
+    }
+
+    @Test
+    fun replacementWidgetFollowsItsRowAndProfileAcrossModeChanges() {
+        val old = item(8, 2, 3).copy(type = ItemType.WIDGET, widgetId = 11, provider = "pkg/.Game",
+            attributes = mapOf("originWidgetId" to "11"))
+        val native = old.copy(widgetId = 23, cell = Cell(1, 0, 0))
+        val active = Workspace(phone, items = listOf(old))
+        val bound = setOf(21, 22, 23)
+        for (other in listOf(native.copy(id = 9), native.copy(profile = 10), native.copy(provider = "other/.Game"),
+            native.copy(attributes = emptyMap()), native.copy(widgetId = 41))) {
+            assertSame(active, active.restoreWidgetBindings(bound, listOf(other)))
+        }
+        val repaired = active.restoreWidgetBindings(bound, listOf(native, native.copy(id = 13, widgetId = 22)))
+        assertEquals(old.copy(widgetId = 23), repaired.items.single())
+        assertSame(repaired, repaired.restoreWidgetBindings(bound, listOf(native)))
+    }
+
+    @Test
+    fun invalidOptionsAreRejectedAndSimpleModeRestoresThePreviousGrid() {
+        val before = HomeState(Workspace(phone))
+        assertNull(before.setting(Preference.GRID, "4x999"))
+        assertNull(before.setting(Preference.LOCK, "yes"))
+        assertNull(before.setting(Preference.SCALE, "NaN"))
+        assertNull(before.setting("invalid", ""))
+        val simple = before.setting(Preference.MODE, "elderlyMan")!!
+        assertEquals(Grid(3, 5), simple.workspace.grid)
+        val calls = requireNotNull(simple.workspace.quickCallPage)
+        assertEquals(calls, simple.workspace.screens.first())
+        assertNotEquals(calls, simple.workspace.defaultScreen)
+        assertEquals(Cell(calls, 0, 1), simple.workspace.quickCallSlot())
+        val newApp = simple.workspace.add(item(6, 0), calls)
+        assertFalse(newApp.items.any { it.cell.screen == calls })
+        assertConsistent(newApp)
+        assertEquals(phone, simple.setting(Preference.MODE, "desktop")!!.workspace.grid)
+        assertEquals(Grid(5, 8), Grid.parse("5×8"))
+    }
+
+    @Test
+    fun switchingModesKeepsPlacementAndWidgetOwnershipIndependent() {
+        val calendar = item(7, 2, 5).copy(type = ItemType.WIDGET, widgetId = 26, spanX = 2, spanY = 2)
+        val main = HomeState(Workspace(phone, items = listOf(item(1, 3, 2), calendar)))
+        val drawer = requireNotNull(main.setting(Preference.MODE, "drawer"))
+        val changed = drawer.copy(workspace = drawer.workspace.remove(setOf(7L), false))
+        assertTrue(changed.ownsWidget(26))
+        val simple = requireNotNull(changed.setting(Preference.MODE, "elderlyMan"))
+        val returned = requireNotNull(simple.setting(Preference.MODE, "desktop"))
+        assertEquals(main.workspace, returned.workspace)
+        assertEquals(changed.workspace, returned.setting(Preference.MODE, "drawer")?.workspace)
+    }
+
+    @Test
+    fun transferReadsRowsBeforeColumnsAndIgnoresUnknownFields() {
+        val bytes = message {
+            writeByteArray(1, message {
+                writeInt32(1, 42)
+                writeInt32(2, 4)
+                writeInt32(3, 7)
+                writeByteArray(4, message {
+                    writeInt32(1, 11)
+                    writeInt32(2, 6)
+                    writeInt32(3, 3)
+                    writeByteArray(4, message {
+                        writeByteArray(1, message { writeString(1, "android.settings") })
+                    })
+                })
+            })
+            writeString(91, "future field")
+        }
+        val data = LayoutTransfer.parse(bytes)
+        assertEquals(phone, data.grid)
+        assertEquals(Cell(1, 3, 6), data.entries.single().cell)
+        assertEquals(listOf("android.settings"), data.entries.single().packages)
+    }
+
+    @Test
+    fun themeExpressionsResolveColorsArraysAndArithmetic() {
+        val inputs = mapOf("view_width" to 440, "hour" to 6, "light" to 1,
+            "days" to listOf("Su", "Mo", "Tu"), "index" to 1)
+        fun value(expression: String) = MamlExpression(expression, inputs).evaluate()
+        assertEquals("#000000", value("ifelse(#light,'#000000','#ffffff')"))
+        assertEquals(250.0, value("#view_width / 2 + 5 * #hour"))
+        assertEquals("Mo", value("@days[#index]"))
+        assertEquals("Mo", value("\$\$days[#index]"))
+        assertEquals("", value("\$missing"))
+        assertEquals("assets/bg_1.png", value("'assets/bg_' + #index + '.png'"))
+        assertEquals(1.0, value("#hour }= 5 ** #hour { 18"))
+        assertEquals(-1.0, value("argb(255,255,255,255)"))
+        assertEquals("13", value("substr('12:13',3,2)"))
+        assertEquals("Wind 3", value("strReplaceAll('Wind SLOT_VAL','SLOT_VAL',3)"))
+        assertEquals(listOf(1.0, 7.0, "x,y"),
+            MamlExpression("#index,ifelse(#light,7,9),'x,y'", inputs).evaluateList())
+        val track = listOf(Keyframe(0, 0f, "QuartEaseOut"), Keyframe(1000, 100f), Keyframe(2000, 0f))
+        assertEquals(93.75f, interpolate(track, 500, false), .01f)
+        assertEquals(50f, interpolate(track, 1500, false), .01f)
+        assertEquals(93.75f, interpolate(track, 2500, true), .01f)
+        assertEquals(0f, interpolate(track, 2500, false), .01f)
+        assertThrows(IllegalArgumentException::class.java) { value("(".repeat(100)) }
+    }
+
+    @Test
+    fun pausedAndInstallingPlaceholdersKeepTheirLastProgress() {
+        val started = InstallProgress.next(null, 42, "Sample", "store")
+        val paused = InstallProgress.next(started, -3, null, null)
+        assertEquals(InstallProgress(-3, 42, "Sample", "store"), paused)
+        val resumed = InstallProgress.next(paused, -2, null, "store")
+        assertEquals(42, resumed?.percent)
+        val downloaded = InstallProgress.next(resumed, 100, null, "store")
+        assertEquals(100, downloaded?.percent)
+        val installing = InstallProgress.next(downloaded, -4, null, null)
+        assertEquals(100, installing?.percent)
+        assertNull(InstallProgress.next(installing, -5, null, null))
+        assertNull(InstallProgress.next(paused, -100, null, null))
+    }
+
+    @Test
+    fun consecutiveSwitchesSurviveTaskReorderingAndExpire() {
+        val history = SwitchHistory()
+        history.begin(listOf(7, 6, 5), fromHome = true, now = 9000)
+        assertNull(history.neighbor(rightward = false))
+        assertEquals(7, history.neighbor(rightward = true))
+        history.switched(7, 9500)
+        history.begin(listOf(7, 6, 5), fromHome = false, now = 10000)
+        assertEquals(6, history.neighbor(rightward = true))
+        history.switched(6, 10500)
+        history.begin(listOf(6, 7, 5), fromHome = false, now = 11000)
+        assertEquals(7, history.neighbor(rightward = false))
+        assertEquals(5, history.neighbor(rightward = true))
+        history.begin(listOf(6, 7), fromHome = false, now = 12000)
+        assertNull(history.neighbor(rightward = true))
+        history.begin(listOf(6, 7), fromHome = false, now = 20000)
+        assertNull(history.neighbor(rightward = false))
+        assertEquals(7, history.neighbor(rightward = true))
+    }
+
+    @Test
+    fun openingDragAndReverseKeepTheAppliedFrameAndVelocity() {
+        val small = WindowPose(756f, 1868f, 186f, 186f, 1f, .18856f, 0f)
+        val corners = WindowCorners(130f, 130f, 50f, 50f)
+        val large = WindowPose(612f, 1456f, 1224f, 2912f, 2912f / 1224f,
+            corners * (1f / kotlin.math.hypot(1224f, 2912f)), 1f)
+        val incoming = WindowSample(small, 0f)
+        val opening = TransitionMotion(true, .64f)
+        val closing = TransitionMotion(false, .64f)
+        for (time in listOf(.016f, .055f, .095f, .16f, .30f)) {
+            val pose = opening.travel(time, incoming, large)
+            val previous = opening.travel(time - .008f, incoming, large)
+            val interrupted = WindowSample(pose, opening.shade(time, incoming), pose.velocity(previous, .008f))
+            assertEquals(pose, closing.travel(0f, interrupted, small))
+            assertEquals(small, closing.travel(closing.duration, interrupted, small))
+            val next = closing.travel(.0001f, interrupted, small)
+            assertTrue(kotlin.math.abs(next.width - pose.width) < 1f)
+            assertTrue(next.width >= pose.width - .001f)
+            val follower = SpringMotion(.92, .134)
+            val target = large.copy(width = 880f, height = 2093.6f)
+            assertEquals(interrupted, follower.follow(0f, interrupted, target))
+            val first = follower.follow(.008f, interrupted, target)
+            val split = follower.follow(.008f, first, target)
+            val once = follower.follow(.016f, interrupted, target)
+            assertEquals(once.pose.x, split.pose.x, .001f)
+            assertEquals(once.pose.height, split.pose.height, .001f)
+            assertEquals(once.velocity.height, split.velocity.height, .01f)
+        }
+        val params = surfaceParameters(incoming, large, 186, true, 1f)
+        assertEquals(170, params.size)
+        assertEquals(large.cornerRatios.topLeft, params[8 * 9 + 2], .00001f)
+        assertEquals(large.cornerRatios.bottomRight, params[12 * 9 + 2], .00001f)
+        assertEquals(130f, large.corners.topLeft, .001f)
+        assertEquals(50f, large.corners.bottomLeft, .001f)
+        assertEquals(0f, windowOpacity(.2f), .0001f)
+        assertEquals(.5f, windowOpacity(.3f), .0001f)
+        assertEquals(1f, windowOpacity(.4f), .0001f)
+    }
+
+    @Test
+    fun wallpaperReversalsCarryMomentumAcrossFrameRates() {
+        fun replay(fps: Int): WallpaperSpring {
+            val spring = WallpaperSpring()
+            for (target in listOf(.3f, .44f, 1f, .3f, 1f)) {
+                val position = spring.position
+                val velocity = spring.velocity
+                spring.aim(target, following = target == .44f)
+                assertEquals(position, spring.position)
+                assertEquals(velocity, spring.velocity)
+                repeat(fps / 10) {
+                    val old = spring.position
+                    spring.advance(1f / fps)
+                    assertTrue(spring.position in 0f..1f)
+                    assertTrue(kotlin.math.abs(spring.position - old) < .08f)
+                }
+            }
+            return spring
+        }
+        val slow = replay(60)
+        val fast = replay(120)
+        assertEquals(slow.position, fast.position, .0002f)
+        assertEquals(slow.velocity, fast.velocity, .0002f)
+        repeat(240) { fast.advance(1f / 120) }
+        assertTrue(fast.settled)
+        assertEquals(1f, fast.position)
+    }
+
+    @Test
+    fun heldCardTargetsAndPageFlicksRespectTheirBoundaries() {
+        assertEquals(DockSide.SPLIT, dockSide(164f, 363f, 1224f, 2912f, null))
+        assertEquals(DockSide.MINI, dockSide(1039f, 358f, 1224f, 2912f, null))
+        assertNull(dockSide(611f, 210f, 1224f, 2912f, null))
+        assertNull(dockSide(105f, 1977f, 1224f, 2912f, DockSide.SPLIT))
+        assertEquals(DockSide.MINI, dockSide(730f, 476f, 1224f, 2912f, DockSide.MINI))
+        assertTrue(entersOverview(160f, 0f, 348L, true, fromHome = true))
+        assertFalse(entersOverview(205f, 0f, 171L, false))
+        assertFalse(entersOverview(180f, -515f, 742L, true))
+        assertEquals(2, dragPageTarget(1, 1.19f, 620f, 1, 4))
+        assertEquals(1, dragPageTarget(1, 1.19f, -600f, 1, 4))
+        assertEquals(3, dragPageTarget(2, 2.76f, 310f, 1, 4))
+        assertEquals(4, dragPageTarget(4, 4f, 1040f, 1, 4))
+    }
+
+    @Test
+    fun pinchingShowsAndReversesTheEditPanelBeforeRelease() {
+        val screen = androidx.compose.ui.unit.IntSize(1224, 2912)
+        val metrics = Geometry(screen, 3.25f, 146, 65, HomeState(Workspace(phone)), unit = 3.1125f)
+        val zoom = EditZoom()
+        zoom.follow(dampedPinchScale(865f / 924f), metrics)
+        assertFalse(zoom.preview)
+        zoom.follow(metrics.editScale, metrics)
+        assertTrue(zoom.preview)
+        assertEquals(.95f, zoom.scale, .0001f)
+        assertEquals(.5f, zoom.followProgress, .0001f)
+        zoom.follow(dampedPinchScale(326f / 924f), metrics)
+        assertEquals(.8566f, zoom.scale, .0002f)
+        assertEquals(1f, zoom.followProgress)
+        assertTrue(editProjection(1224f, 30f) < editProjection(2272f, 30f))
+        zoom.follow(dampedPinchScale(895f / 924f), metrics)
+        assertFalse(zoom.preview)
+        val handoff = zoom.scale
+        zoom.release()
+        assertEquals(handoff, zoom.scale)
+    }
+
+    @Test
+    fun openingAnotherTaskRetainsTheClosingIconInDesktopCoordinates() {
+        val workspace = WorkspaceSpring(1f, fromTask = false)
+        workspace.aim(away = false)
+        workspace.advance(.15f)
+        val scale = workspace.scale
+        val v = workspace.scaleVelocity
+        val blur = workspace.blur
+        val blurRate = workspace.blurVelocity
+        assertTrue(scale in .85f..1f && v > 0f)
+        assertTrue(blur in 0f..1f && blurRate < 0f)
+        val source = WindowSample(
+            WindowPose(788f, 1420f, 427f, 637f, 637f / 427f, .15f, .3f), blur,
+            WindowPose.ZERO.copy(x = 1340f, y = 1650f, width = -910f, height = -1760f),
+        )
+        val local = source.scaledAround(540f, 1200f, 1f / scale, -v / (scale * scale))
+        val projected = local.scaledAround(540f, 1200f, scale, v)
+        assertEquals(source.pose.x, projected.pose.x, .001f)
+        assertEquals(source.pose.height, projected.pose.height, .001f)
+        assertEquals(source.velocity.x, projected.velocity.x, .001f)
+        assertEquals(source.velocity.height, projected.velocity.height, .001f)
+        workspace.aim(away = true)
+        assertEquals(scale, workspace.scale)
+        assertEquals(v, workspace.scaleVelocity)
+        assertEquals(blur, workspace.blur)
+        assertEquals(blurRate, workspace.blurVelocity)
+        workspace.advance(.001f)
+        assertTrue(workspace.scale > scale)
+        assertTrue(workspace.blur < blur)
+        workspace.advance(.5f)
+        assertTrue(workspace.scale < scale)
+        assertTrue(workspace.blur > blur)
+        assertTrue(local.scaledAround(540f, 1200f, workspace.scale, workspace.scaleVelocity).pose.width < source.pose.width)
+    }
+
+    @Test
+    fun overviewUsesTheSameCardFramesForHomeAndRunningTaskGestures() {
+        val stack = RecentLayout("stack", 1224f, 2912f, 3.1125f)
+        val horizontal = RecentLayout("horizontal", stack.width, stack.height, stack.unit)
+        val vertical = RecentLayout("vertical", stack.width, stack.height, stack.unit)
+
+        fun left(layout: RecentLayout, index: Float, page: Float): Float {
+            val depth = layout.depth(index, page, 6)
+            val width = layout.cardWidth * layout.magnification(depth)
+            return (layout.width - width) / 2 + layout.shift(index, page, depth)
+        }
+
+        for (layout in listOf(stack, horizontal)) {
+            assertEquals(0, layout.firstPage(true, 6))
+            assertEquals(0, layout.firstPage(false, 1))
+            assertEquals(1, layout.firstPage(false, 6))
+        }
+        assertEquals(199f, left(stack, 0f, 0f), 1f)
+        assertEquals(37f, left(stack, 1f, 0f), 1f)
+        assertEquals(808f, left(stack, 0f, 1f), 1f)
+        assertEquals(243f, left(stack, 1f, 1f), 1f)
+        assertEquals(279f, left(horizontal, 0f, 0f), 1f)
+        assertEquals(992f, left(horizontal, 0f, 1f), 1f)
+        assertEquals(665f, horizontal.centerY - (horizontal.cardHeight + horizontal.header) / 2, 1f)
+        assertEquals(0, vertical.firstPage(false, 6))
+        assertEquals(54f, vertical.gap, 1f)
+        assertEquals(887f, vertical.top(6), 1f)
+        assertEquals(2382f, vertical.top(6) + vertical.cardHeight + vertical.header + vertical.rowGap, 1f)
+        assertTrue(vertical.top(2) > vertical.top(3))
+        val slow = stack.dragPage(0f, 452f, 1058f, 8)
+        assertEquals(1f, RecentFling(stack, slow, 0f, 8).target)
+        val fast = stack.dragPage(0f, 465f, 949f, 8)
+        val motion = RecentFling(stack, fast, 2272f, 8)
+        assertEquals(2f, motion.target)
+        assertEquals(fast, motion.position(0f))
+        assertTrue(motion.position(.125f) in fast..motion.target)
+        assertEquals(motion.target, motion.position(motion.duration))
+        val flat = horizontal.dragPage(0f, 465f, 949f, 8)
+        assertEquals(1f, RecentFling(horizontal, flat, 2272f, 8).target)
+        assertEquals(0f, RecentFling(stack, -.22f, -2490f, 8).target)
+        assertEquals(2f, RecentFling(stack, 1.93f, 8900f, 2).target)
+        val keys = RecentLayout("stack", stack.width, stack.height, stack.unit, buttons = true)
+        assertEquals(211f, left(keys, 0f, 0f), 1f)
+        assertEquals(49f, left(keys, 1f, 0f), 1f)
+        assertEquals(821f, left(keys, 0f, 1f), 1f)
+        assertEquals(1412f, keys.centerY, 1f)
+        val wide = RecentLayout("vertical", 2560f, 1600f, 2f)
+        assertEquals(3, wide.columns)
+        assertEquals(wide.width, wide.gap * 4 + wide.cardWidth * 3, .001f)
+
+        val portrait = PadTaskGrid(2272f, 3408f, 2.85f, 82, 40, single = false)
+        assertEquals(1525f, portrait.left(0), 1f)
+        assertEquals(531f, portrait.imageTop(0), 1f)
+        assertEquals(1741f, portrait.imageTop(1), 1f)
+        assertEquals(807f, portrait.left(2), 1f)
+        val landscape = PadTaskGrid(3408f, 2272f, 2.85f, 82, 40, single = false)
+        assertEquals(2401f, landscape.left(0), 1f)
+        assertEquals(417f, landscape.imageTop(0), 1f)
+        assertEquals(1201f, landscape.imageTop(1), 1f)
+        val keysPad = PadTaskGrid(2272f, 3408f, 2.85f, 82, 118, single = false)
+        assertEquals(520f, keysPad.imageTop(0), 1f)
+        val single = PadTaskGrid(2272f, 3408f, 2.85f, 82, 40, single = true)
+        assertEquals(1089f, single.imageTop(0), 1f)
+        assertEquals(1136f, single.left(0) + single.cardWidth / 2, .01f)
+    }
+
+    @Test
+    fun cornersFollowTheCurrentDisplayResolutionAndRotation() {
+        val corners = WindowCorners(96f, 104f, 88f, 80f)
+        assertEquals(corners, panelCorners(corners, 0, 1080, 2340, 1080, 2340))
+        assertEquals(WindowCorners(78f, 66f, 60f, 72f), panelCorners(corners, 1, 1080, 2400, 1440, 3200))
+        assertEquals(WindowCorners(88f, 80f, 96f, 104f), panelCorners(corners, 2, 2560, 1600, 2560, 1600))
+        assertEquals(WindowCorners(80f, 96f, 104f, 88f), panelCorners(corners, 3, 884, 1152, 884, 1152))
+        val square = WindowCorners(0f)
+        assertEquals(square, panelCorners(square, 1, 720, 720, 720, 720))
+        val panel = WindowCorners(134f)
+        assertEquals(panel, panelCorners(panel, 0, 1224, 2912, 1224, 2912))
+        assertFalse(systemShadeVisible(268566528L))
+        assertTrue(systemShadeVisible(1152921504875282432L))
+        assertTrue(systemShadeVisible(2305843010555871236L))
+    }
+
+    @Test
+    fun cornerResizingReversesInPlaceAndMovesTheNeighborBlock() {
+        val origin = item(30, 0, 2).copy(type = ItemType.LARGE_FOLDER, spanX = 2, spanY = 2)
+        val next = listOf(item(4, 2, 2), item(5, 3, 2), item(6, 2, 3), item(7, 3, 3))
+        val members = (0..3).map { item(21L + it, 0).copy(cell = Cell(-1, it, 0, origin.id)) }
+        val state = HomeState(Workspace(phone, items = next + origin + members))
+        val size = androidx.compose.ui.unit.IntSize(1224, 2912)
+        val geometry = Geometry(size, 3.25f, 146, 65, state, unit = 3.1125f)
+        val gesture = CornerResize(origin, state, geometry)
+        assertFalse(gesture.move(Offset(-110f, -110f)))
+        assertTrue(gesture.move(Offset(-245f, -254f)))
+        assertEquals(ItemType.FOLDER, gesture.preview.items.first { it.id == origin.id }.type)
+        assertTrue(gesture.move(Offset.Zero))
+        assertSame(state.workspace, gesture.preview)
+        assertTrue(gesture.move(Offset(501f, 11f)))
+        val widened = gesture.commit(state).workspace
+        assertEquals(ItemType.FOLDER_4X2_10, widened.items.first { it.id == origin.id }.type)
+        assertEquals(members, widened.children(origin.id))
+        for (row in next) {
+            assertEquals(row.cell.copy(y = row.cell.y + 2), widened.items.first { it.id == row.id }.cell)
+        }
+        val locked = state.setting(Preference.LOCK, "true")!!
+        assertSame(locked, gesture.commit(locked))
+        val moved = state.copy(workspace = state.workspace.move(30, Cell(1, 0, 4)))
+        assertSame(moved, gesture.commit(moved))
+        assertConsistent(widened)
+    }
+
+    @Test
+    fun recentCardsFilterTheTopAndBaseIndependentlyBeforeForcingTheGestureSource() {
+        val search = "com.android.quicksearchbox.SearchActivity"
+        val homeSettings = "com.miui.home.settings.MiuiHomeSettingActivity"
+        with(RecentCardPolicy) {
+            assertFalse(acceptsActivity(search, null, tablet = false, simple = false, split = false))
+            assertTrue(acceptsActivity(search, null, tablet = true, simple = false, split = false))
+            assertTrue(acceptsActivity(search, null, tablet = false, simple = false, split = true))
+            assertTrue(acceptsActivity(homeSettings, null, tablet = false, simple = false, split = false))
+            assertFalse(acceptsActivity(homeSettings, null, tablet = false, simple = true, split = true))
+            assertFalse(acceptsBase("com.android.intentresolver", "ChooserActivity"))
+            assertFalse(acceptsBase("com.miui.home", "com.miui.home.launcher.Launcher"))
+            assertFalse(acceptsBase("com.miui.securitycenter", "com.miui.applicationlock.AppLockActivity"))
+            assertTrue(acceptsBase("com.miui.securitycenter", "com.miui.securityscan.MainEntryActivity"))
+            assertTrue(excluded(7, null, 0, null, "com.miui.home"))
+            assertFalse(excluded(7, 7, 0, null, "com.miui.home"))
+            assertTrue(excluded(7, 9, 0x00800000, null, null))
+            assertFalse(excluded(7, 7, 0x00800000, null, null))
+        }
+    }
+
+    @Test
+    fun unlockProjectsOnlyTheActiveCellsWithTheNavigationInsetAndSharedDepth() {
+        val display = androidx.compose.ui.unit.IntSize(1224, 2912)
+        val state = HomeState(Workspace(phone))
+        val clock = item(1, 0).copy(type = ItemType.MAML, spanX = 4, spanY = 2)
+        val folder = item(2, 2, 3).copy(type = ItemType.LARGE_FOLDER, spanX = 2, spanY = 2)
+        val dock = List(4) { item(10L + it, it).copy(cell = Cell(0, it, 0, HOTSEAT)) }
+        fun scene(nav: Int, hidden: Boolean = false): UnlockProjection {
+            val geometry = Geometry(display, 3.25f, 146, nav, state, unit = 3.1125f, lineHidden = hidden)
+            return UnlockProjection(geometry, listOf(clock, folder, item(3, 1, 5)) + dock, false, false, false)
+        }
+        val camera = scene(65)
+        assertEquals(8, camera.size)
+        assertEquals(Offset(612f, 949f), camera.pivot)
+        assertEquals(353.33838f, camera.camera, .001f)
+        assertEquals(533.9034f, camera.minimum, .001f)
+        assertEquals(-241.90088f, camera.depth(clock.id), .001f)
+        assertEquals(-430.8687f, camera.depth(folder.id), .002f)
+        assertEquals(-1115.2928f, camera.depth(3), .002f)
+        assertEquals(-2494.1282f, camera.depth(dock.first().id), 1f)
+        assertEquals(625.6207f, scene(0, hidden = true).minimum, .002f)
+        assertEquals(525.3868f, scene(153).minimum, .002f)
+        assertTrue(camera.remaining(.58f) < 0f)
+    }
+
+    @Test
+    fun widgetHostsReserveCaptionsAndUseTheCurrentGrid() {
+        val screen = androidx.compose.ui.unit.IntSize(1224, 2912)
+        val base = HomeState(Workspace(phone))
+        val standard = item(4, 0).copy(type = ItemType.WIDGET)
+        val provider = standard.copy(flags = MIUI_WIDGET_FLAG, spanX = 2, spanY = 2)
+        fun grid(state: HomeState = base) = Geometry(screen, 3.25f, 146, 65, state, unit = 3.1125f)
+        assertFalse(grid().showLabel(standard))
+        assertTrue(grid().showLabel(provider))
+        assertEquals(androidx.compose.ui.unit.IntSize(520, 844), grid().mamlViewport(498, 808))
+        assertEquals(.991115f, grid().mamlScale(2, 3), .00001f)
+        assertEquals(.998162f, grid().mamlScale(2, 2), .00001f)
+        assertEquals(.997534f, grid().mamlScale(4, 2), .00001f)
+        fun edges(layout: Geometry, widget: Item): List<Int> {
+            val area = layout.slotBounds(widget, false)
+            return listOf(area.left, area.top, area.right, area.bottom).map { it.toInt() }
+        }
+        assertEquals(listOf(76, 187, 287, 448), edges(grid(), standard))
+        assertEquals(listOf(76, 220, 574, 717), edges(grid(), provider))
+        val hidden = grid(base.setting(Preference.NO_WORD, "all")!!)
+        assertFalse(hidden.showLabel(provider))
+        assertEquals(listOf(76, 249, 574, 747), edges(hidden, provider))
+        assertEquals(edges(grid(), standard), edges(hidden, standard))
+        assertEquals(listOf(95, 238, 555, 699), edges(grid(base.setting(Preference.SCALE, ".52")!!), provider))
+        assertEquals(listOf(70, 214, 580, 723), edges(grid(base.setting(Preference.SCALE, ".69")!!), provider))
+        assertEquals(listOf(87, 196, 276, 436), edges(grid(base.setting(Preference.SEARCH, "1")!!), standard))
+    }
+
+    @Test
+    fun folderPreviewKeepsItsSlotWhileTheGridAndGlassReverse() {
+        val screen = androidx.compose.ui.unit.IntSize(1224, 2912)
+        val metrics = Geometry(screen, 3.25f, 146, 65, HomeState(Workspace(phone)), unit = 3.1125f)
+        fun placement(row: Int, count: Int, keyboard: Int = 0) =
+            FolderLayout(metrics, metrics.unit, metrics.top + (row + .5f) * metrics.rowHeight, count, keyboard)
+        assertEquals(786f, placement(0, 2).gridTop, 1f)
+        assertEquals(1199f, placement(3, 5).gridTop, 1f)
+        assertEquals(1367f, placement(6, 8).gridTop, 1f)
+        assertEquals(placement(3, 13).gridTop, placement(6, 19).gridTop, .01f)
+        assertEquals(718f, placement(3, 23).gridTop, 1f)
+        val typing = placement(6, 2, 1200)
+        assertTrue(typing.gridTop + typing.gridHeight <= screen.height - 1200f)
+        val viewport = androidx.compose.ui.geometry.Rect(144f, 718f, 1080f, 2343f)
+        fun slot(index: Int, scroll: Float = 0f, rtl: Boolean = false) =
+            folderCellBounds(viewport, index, 3, 325f, 186f, scroll, rtl)
+        assertEquals(Offset(300f, 811f), slot(0).center)
+        assertEquals(Offset(612f, 811f), slot(1).center)
+        assertEquals(Offset(924f, 811f), slot(0, rtl = true).center)
+        assertEquals(slot(2), slot(8, scroll = 650f))
+        assertEquals(186f, slot(12).width, 0f)
+        val small = FolderSlots(ItemType.FOLDER, 186f, 186f, 11)
+        assertEquals(9, small.visible)
+        assertEquals(24.02f, small.icon(0).left, .01f)
+        assertEquals(6.194f, small.icon(1).left - small.icon(0).right, .001f)
+        val sheet = FolderSlots(ItemType.FOLDER, 243f, 243f, 11, iconSize = 186f)
+        assertEquals(55.95f, sheet.icon(0).width, .01f)
+        assertEquals(small.icon(0).left, 186f - small.icon(8).right, .001f)
+        val pad = FolderSlots(ItemType.FOLDER, 195f, 195f, 20, 2.85f, tablet = true)
+        assertEquals(16, pad.visible)
+        assertEquals(33.6784f, pad.icon(0).width, .01f)
+        assertEquals(pad.icon(0).left, pad.icon(4).left, .001f)
+        assertEquals(pad.icon(0).top, 195f - pad.icon(15).bottom, .001f)
+        val miniature = FolderSlots(ItemType.FOLDER, 52f, 52f, 9)
+        assertEquals(2f, miniature.icon(1).left - miniature.icon(0).right, .001f)
+        val padSize = androidx.compose.ui.unit.IntSize(2272, 3408)
+        val padMetrics = Geometry(padSize, 2.5f, 82, 40, HomeState(Workspace(Grid(4, 6))), unit = 2.85f,
+            padIcon = tabletIconPixels(400f, 10.2f, .65f))
+        val center = padMetrics.top + padMetrics.rowHeight * 5.5f
+        val tools = FolderLayout(padMetrics, padMetrics.unit, center, 11, 0)
+        assertEquals(4, tools.columns)
+        assertEquals(3, tools.rows)
+        assertEquals(1562f, tools.gridWidth, 1f)
+        assertEquals(1393f, tools.gridTop + tools.iconInset, 1f)
+        assertEquals(2009f, FolderLayout(padMetrics, padMetrics.unit, center, 3, 0).gridTop + tools.iconInset, 1f)
+        val padFolder = item(1, 3, 5).copy(type = ItemType.LARGE_FOLDER)
+        assertFalse(padMetrics.showLabel(padFolder))
+        assertEquals(357.75f, padMetrics.slotBounds(padFolder, false).width, .1f)
+        val compact = padFolder.copy(type = ItemType.FOLDER)
+        assertTrue(padMetrics.showLabel(compact))
+        assertEquals(195f, padMetrics.slotBounds(compact, false).width, .1f)
+        val large = FolderSlots(ItemType.LARGE_FOLDER, 480f, 480f, 23)
+        assertEquals(listOf(0, 1, 3, 2, null), (0..4).map { large.previewIndex(it, 3) })
+        val wide = FolderSlots(ItemType.WIDE_FOLDER, 480f, 180f, 12)
+        assertEquals(listOf(0, 1, 2, null), (0..3).map { wide.previewIndex(it, 3) })
+        // The prefetched row above the viewport cannot own a preview slot.
+        assertNull(large.previewIndex(-3, 3))
+        val ten = FolderSlots(55, 498f, 186f, 12)
+        val eighteen = FolderSlots(56, 498f, 186f, 24)
+        assertEquals(65.5f, ten.icon(0).width, .1f)
+        assertEquals(42f, eighteen.icon(0).width, .1f)
+        assertEquals(12, ten.visible)
+        assertEquals(21, eighteen.visible)
+        assertTrue(ten.direct(8) && !ten.direct(9))
+        assertTrue(eighteen.direct(16) && !eighteen.direct(17))
+        for (style in listOf(FolderStyle.Ten, FolderStyle.Eighteen)) {
+            val extended = FolderSlots(style.type, 1020f, 476f, 32)
+            assertEquals(style.columns * style.rows + 3, extended.visible)
+            val icons = List(extended.visible) { extended.icon(it) }
+            for ((index, icon) in icons.withIndex()) {
+                assertTrue(icon.left >= 0 && icon.right <= 1020 && icon.top >= 0 && icon.bottom <= 476)
+                assertTrue(icons.take(index).none { it.overlaps(icon) })
+            }
+        }
+        val motion = FolderMotion()
+        motion.retarget(true)
+        motion.step(.116f)
+        val leading = motion.position(0, 0)
+        assertTrue(leading in .70f.. .76f)
+        assertTrue(leading > motion.position(0, 1))
+        assertTrue(motion.position(0, 1) > motion.position(4, 2))
+        assertEquals(0f, motion.plateAlpha, .001f)
+        assertTrue(motion.backdrop < leading)
+        val title = motion.titleAlpha
+        val extra = motion.extraAlpha(12, 0)
+        motion.retarget(false)
+        assertEquals(title, motion.titleAlpha, .001f)
+        assertEquals(extra, motion.extraAlpha(12, 0), .001f)
+        assertEquals(leading, motion.position(0, 0))
+        motion.step(.001f)
+        assertTrue(motion.position(0, 0) >= leading)
+        motion.step(.11f)
+        assertEquals(0f, motion.titleAlpha, .001f)
+        assertTrue(motion.plateAlpha > .4f)
+        assertEquals(0f, motion.extraAlpha(12, 0), .001f)
+
+        // Reaffirming the home target when the window retires preserves momentum.
+        for (interruption in listOf(.06f, .15f, .26f)) {
+            val workspace = WorkspaceSpring(1f, false)
+            workspace.aim(away = false)
+            workspace.advance(interruption)
+            val scale = workspace.scale
+            val blur = workspace.blur
+            val velocity = workspace.scaleVelocity
+            workspace.aim(away = false)
+            assertEquals(scale, workspace.scale)
+            assertEquals(velocity, workspace.scaleVelocity)
+            assertEquals(blur, workspace.blur)
+            assertFalse(workspace.settled)
+            workspace.advance(1f / 120)
+            assertTrue(workspace.scale > scale)
+            assertTrue(workspace.blur < blur)
+            repeat(180) { workspace.advance(1f / 120) }
+            assertTrue(workspace.settled)
+            assertEquals(1f, workspace.scale)
+            assertEquals(0f, workspace.blur)
+        }
+    }
+
+    @Test
+    fun stackTracksBothAxesAndRevealsTheNextCardBeforeRelease() {
+        fun pose(x: Float, y: Float, level: Int) =
+            stackPose(Offset(x, y), level.toFloat(), level, 460f, 460f, 2400f, 3f)
+        val upper = pose(0f, -166f, 0)
+        val longer = pose(0f, -332f, 0)
+        val lower = pose(0f, 166f, 0)
+        assertTrue(longer.y < upper.y && longer.y > 2 * upper.y)
+        assertTrue(lower.y > 0f && lower.y < -upper.y)
+        assertEquals(0f, upper.blurSigma, .001f)
+        assertTrue(pose(0f, 166f, 1).y < 0f)
+        assertTrue(pose(0f, 166f, 1).blurSigma > 0f)
+        assertTrue(pose(140f, -196f, 1).tilt > pose(-140f, -196f, 1).tilt)
+        assertTrue(pose(0f, 306f, 1).tilt > pose(0f, 94f, 1).tilt)
+        assertEquals(.6f, pose(0f, 0f, 2).opacity)
+        assertEquals(0f, pose(0f, 0f, 3).opacity)
+        assertEquals(.8f, StackLayout.TwoByThree.expandThreshold(false, false, false))
+        assertEquals(.6f, StackLayout.FourByFour.expandThreshold(false, false, false))
+        assertEquals(0, stackStep(52.7f, 294f, 160f))
+        assertEquals(0, stackStep(-77f, -806f, 160f))
+        assertEquals(1, stackStep(-130f, 0f, 160f))
+        assertEquals(-1, stackStep(64f, 1415f, 160f))
+        assertEquals(0, stackStep(-130f, 890f, 160f))
+    }
+
+    @Test
+    fun interruptedStackExpansionLandsAtRestWithoutReplayingThePickup() {
+        val incoming = StackFrame.expand(.08f)
+        assertTrue(incoming.horizontal > incoming.vertical)
+        assertEquals(0f, incoming.opacity)
+        val mid = StackFrame.expand(.21f)
+        assertEquals(mid, mid.collapse(0f))
+        val closing = mid.collapse(.12f)
+        assertTrue(closing.vertical < mid.vertical)
+        assertTrue(closing.captured - closing.vertical < 1f - mid.vertical)
+        assertEquals(StackFrame(captured = 0f), mid.collapse(.5f))
+        assertEquals(StackFrame(captured = 0f), StackFrame.expand(.7f).collapse(.5f))
+    }
+
+    @Test
+    fun widgetSelectionUsesAuthoredSizesBeforeTabletAndArchiveFallbacks() {
+        assertEquals(listOf(65_000L, 185_000L, 305_000L, null),
+            (0..3).map { WidgetRetry.after(it, 5_000L, authorization = false).next })
+        assertNull(WidgetRetry.after(0, 5_000L, authorization = true).next)
+        assertEquals(.78f, tabletWidgetScale(797f))
+        assertEquals(.7875f, tabletWidgetScale(800f))
+        assertEquals(.6125f, tabletWidgetScale(653f))
+        assertEquals(1f, tabletWidgetScale(610f))
+        assertEquals(165.35f, tabletIconPixels(400f, 10.2f, .65f, half = true), .01f)
+        val entries = listOf("preview/widget_1x1.png", "widget_2x3", "widget_4x4", "widget_4x2", "widget_2x2")
+        assertEquals("widget_2x2", MamlSize(2, 2).resolve(entries, true))
+        assertEquals("widget_2x2", MamlSize(1, 1).resolve(entries, true))
+        assertEquals("widget_4x2", MamlSize(2, 1).resolve(entries, true))
+        assertEquals("widget_2x3", MamlSize(1, 2).resolve(entries, true))
+        assertEquals("widget_2x3", MamlSize(5, 3).resolve(entries, false))
+        assertNull(MamlSize(1, 1).resolve(listOf("preview/widget_1x1.png", "nested/widget_2x2"), true))
+        assertEquals(MamlSize(1, 2), MamlSize(2, 3).tabletSpan)
+        assertEquals(MamlSize(2, 1), MamlSize(4, 1).tabletSpan)
+        assertEquals(MamlSize(2, 2), MamlSize(4, 4).tabletSpan)
+        assertEquals(MamlSize(4, 2), MamlSize(8, 4).tabletSpan)
+    }
+
+    @Test
+    fun padRotationPreservesWideBandsWidgetBlocksAndReadingOrder() {
+        val portrait = tabletGrid(false)
+        val landscape = tabletGrid(true)
+        val wide = item(31, 0, 2).copy(type = ItemType.MAML, spanX = 4, spanY = 2)
+        val square = item(32, 0, 4).copy(type = ItemType.WIDGET, spanX = 2, spanY = 2)
+        val cells = listOf(item(1, 0), item(2, 2), item(3, 3, 1), wide, square, item(4, 2, 5))
+        val layout = Workspace(portrait, items = cells)
+        for (rtl in listOf(false, true)) {
+            val rotated = layout.rotateTablet(landscape, rtl)
+            assertConsistent(rotated)
+            assertEquals(Cell(1, 0, 2), rotated.items.single { it.id == wide.id }.cell)
+            assertEquals(Cell(1, 4, 0), rotated.items.single { it.id == square.id }.cell)
+            val restored = rotated.rotateTablet(portrait, rtl)
+            assertEquals(layout.items.associateBy(Item::id), restored.items.associateBy(Item::id))
+            val icons = Workspace(portrait, items = (0..23).map { item(it + 1L, it % 4, it / 4) })
+            val horizontal = icons.rotateTablet(landscape, rtl)
+            assertConsistent(horizontal)
+            assertEquals(icons, horizontal.rotateTablet(portrait, rtl))
+        }
+    }
+
+    @Test
+    fun workbenchSeparatesAllAppsFromDesktopAndRestoresThePreviousMode() {
+        val grid = tabletGrid(false)
+        val folder = item(5, 2, 1).copy(type = ItemType.FOLDER_2X1_10, spanX = 2)
+        val members = listOf(item(6, 0), item(7, 0)).mapIndexed { index, icon ->
+            icon.copy(cell = Cell(-1, index, 0, folder.id))
+        }
+        val dock = item(8, 0).copy(cell = Cell(0, 0, 0, HOTSEAT))
+        val weather = item(9, 0, 3).copy(type = ItemType.MAML, spanX = 2, spanY = 2)
+        val layout = Workspace(grid, items = listOf(item(1, 0, 1), folder, weather, dock) + members).arrange()
+        val home = HomeState(layout, mapOf(Preference.MODE to "drawer"))
+        val workbench = home.tabletLayout(true, grid, false)
+        assertTrue(workbench.laptop)
+        assertEquals(listOf(dock), workbench.workspace.items)
+        val inventory = workbench.savedLayouts.getValue(LAPTOP_APPS)
+        assertConsistent(inventory)
+        assertEquals(LAPTOP_SCREEN, inventory.screenMetadata[inventory.defaultScreen]?.type)
+        assertEquals(2, inventory.children(folder.id).size)
+        assertEquals(ItemType.FOLDER, inventory.items.single { it.id == folder.id }.type)
+        assertEquals(0, inventory.items.first { it.id == 1L }.cell.y)
+        assertNull(workbench.setting(Preference.MODE, "desktop"))
+        val updated = workbench.copy(workspace = workbench.workspace.add(weather))
+        val restored = updated.tabletLayout(false, grid, false)
+        assertEquals("drawer", restored.mode)
+        assertEquals(layout, restored.workspace)
+        assertEquals(updated, restored.tabletLayout(true, grid, false))
+        val separate = Workspace(grid, screens = listOf(2, 4), items = listOf(
+            weather.copy(cell = Cell(2, 0, 0)), item(17, 0).copy(cell = Cell(4, 1, 1, LAPTOP_CONTAINER)),
+            dock), defaultScreen = 2, screenMetadata = mapOf(4L to ScreenMetadata(null, LAPTOP_SCREEN)))
+        val stock = separate.laptopAreas(grid, false)
+        assertConsistent(stock.desktop)
+        assertConsistent(stock.apps)
+        assertEquals(listOf(17L), stock.apps.items.map { it.id })
+        assertEquals(listOf(2L), stock.desktop.screens)
+        assertEquals(2, stock.desktop.items.size)
+    }
+
+    @Test
+    fun relayMergesByDeviceAndAppAndHonorsMirrorVisibility() {
+        val first = RelayTask(6, "one", "One", "pad", "Pad", RelayDevice.Tablet, 400)
+        val second = first.copy(taskId = 8, deviceId = "other", lastActive = 200)
+        val copy = first.copy(taskId = null, lastActive = 800)
+        val phone = copy.copy(packageName = "two", deviceId = "phone", lastActive = 100)
+        fun report(screen: Set<String> = emptySet(), prefer: Boolean = false, hidden: Set<String>? = null) =
+            mergeRelayTasks(listOf(second, first), listOf(copy, phone), screen, prefer, hidden)
+        assertEquals(listOf(first, second, phone), report())
+        assertEquals(listOf(phone, first, second), report(prefer = true))
+        assertEquals(listOf(copy, phone), report(setOf("one")))
+        assertEquals(listOf(second, phone), report(hidden = setOf("pad")))
+        assertTrue(report(hidden = emptySet()).isEmpty())
+        assertEquals(listOf(first), mergeRelayTasks(listOf(first), emptyList(), setOf("one"), false, null))
+        val pin = PhonePin.parse("pad_&mirror&_one_&mirror&_One_&mirror&_content://mirror/one")
+        assertEquals("PinMarkpadone", pin?.marker)
+        assertNull(PhonePin.parse("pad_&mirror&_one_&mirror&_"))
+        val desktop = MirrorDesktop(listOf(MirrorDevice("pad", "Pad", false), MirrorDevice("car", "Car", true)))
+        assertTrue(desktop.canLaunch("pad"))
+        assertFalse(desktop.canLaunch("car"))
+        assertFalse(desktop.copy(blocked = true).canLaunch("pad"))
+        assertFalse(desktop.canLaunch("offline"))
+    }
+
+    @Test
+    fun padDockTracksThePullAndReversesWithoutRestartingTheGesture() {
+        val dock = PadDockPull(264f, 40f)
+        assertEquals(384f, dock.startMovingTask)
+        assertEquals(564f, dock.safeArea)
+        assertFalse(dock.revealOnRelease(dock.translation(dock.hidden, 166f)))
+        assertTrue(dock.revealOnRelease(dock.translation(dock.hidden, 192f)))
+        assertEquals(152f, dock.translation(dock.hidden, 192f))
+        assertEquals(-39.45f, dock.translation(dock.hidden, 450f), .4f)
+        assertEquals(-62.5f, dock.translation(dock.hidden, 940f), .01f)
+        assertEquals(110f, dock.translation(0f, -110f))
+        assertFalse(dock.revealOnRelease(dock.translation(0f, -180f)))
+        assertEquals(1f, padSwipeTaskScale(0f))
+        assertEquals(.8f, padSwipeTaskScale(.1f), .001f)
+        assertEquals(.58f, padSwipeTaskScale(.21f), .001f)
+        assertEquals(.28f, padSwipeTaskScale(1f), .001f)
+    }
+
+    @Test
+    fun homeHoldReleaseUsesTheFollowGapAndTheBottomSafeArea() {
+        val tail = GestureTail()
+        tail.reset(0)
+        tail.move(400, 0f, 1982f, 2912)
+        tail.advance(896)
+        // A 48 px reversal is below the gap even when its last sample is fast.
+        tail.updatePivot(0f, 2030f, 2912)
+        assertTrue(tail.releaseHomeHold(856f, 250f, -5402f, 0f, false))
+        tail.updatePivot(0f, 2284f, 2912)
+        assertFalse(tail.releaseHomeHold(602f, 250f, -1065f, 0f, false))
+        tail.advance(1256)
+        assertTrue(tail.releaseHomeHold(602f, 250f, 0f, 0f, false))
+        assertFalse(tail.releaseHomeHold(249f, 250f, 0f, 0f, false))
+        assertTrue(tail.releaseHomeHold(250f, 250f, 0f, 0f, false))
+
+        // Reproduce a recorded hold right at the boundary. UP must not
+        // advance a second time or replace the sampled gap with velocity.
+        tail.reset(0)
+        tail.updatePivot(0f, 1982f, 2912)
+        tail.advance(960)
+        for (y in listOf(2001f, 2038f, 2076f, 2113f)) {
+            tail.updatePivot(0f, y, 2912)
+            tail.advance(tail.nextSample)
+        }
+        tail.updatePivot(0f, 2146f, 2912)
+        assertEquals(24.3f, tail.verticalGap, .2f)
+        assertTrue(tail.releaseHomeHold(740f, 250f, -860f, 0f, false))
+        tail.updatePivot(0f, 2154f, 2912)
+        assertFalse(tail.releaseHomeHold(732f, 250f, -860f, 0f, false))
+    }
+
+    @Test
+    fun returningToTheGestureBarRetractsTheCardBeforeFingerUp() {
+        assertFalse(leavesHomeHold(200f, 0f))
+        assertFalse(leavesHomeHold(150f, 30f))
+        assertTrue(leavesHomeHold(150f, -60f))
+        val motion = HomeHoldMotion(.15f)
+        motion.aim(.32f, true)
+        repeat(48) { motion.advance(1f / 120) }
+        val exposed = motion.left
+        assertTrue(exposed > .15f)
+        motion.aim(.04f, false)
+        repeat(10) { motion.advance(1f / 120) }
+        val returning = motion.left
+        assertTrue(returning > 0f && returning < exposed)
+        motion.aim(.29f, true)
+        assertEquals(returning, motion.left)
+        repeat(20) { motion.advance(1f / 120) }
+        assertTrue(motion.left > returning)
+        motion.aim(0f, false)
+        repeat(120) { motion.advance(1f / 120) }
+        assertTrue(motion.settled)
+        assertEquals(0f, motion.left)
+        assertEquals(.5f, motion.centerY)
+        assertEquals(1f, motion.scale)
+        assertEquals(0f, motion.blur)
+    }
+
+    @Test
+    fun motionSettlesForEveryDampingRegimeAndDirection() {
+        assertEquals(0f, backPull(-10f), .0001f)
+        assertEquals(.8f, backPull(88f), .0001f)
+        assertEquals(.8f + 1f / 3f, backPull(360f), .0001f)
+        assertFalse(shouldCommitBack(145f, 3.25f, 160))
+        assertTrue(shouldCommitBack(145f, 3.25f, 60))
+        assertTrue(shouldCommitBack(180f, 3.25f, 400))
+        assertEquals(1f, swipeTaskScale(0f), .0001f)
+        assertEquals(.7f, swipeTaskScale(.25f), .0001f)
+        assertEquals(.4f, swipeTaskScale(.5f), .0001f)
+        assertEquals(.2f, swipeTaskScale(1f), .0001f)
+        for (step in 0..99) {
+            assertTrue(swipeTaskScale(step / 100f) >= swipeTaskScale((step + 1) / 100f))
+        }
+        listOf(.82, 1.0, 1.1).forEach { damping ->
+            val spring = SpringMotion(damping, .3)
+            assertEquals(0f, spring.progress(0f), .0001f)
+            assertEquals(1f, spring.progress(1f), .0001f)
+        }
+        listOf(true, false).forEach { opening ->
+            val motion = TransitionMotion(opening, .8f)
+            assertEquals(if (opening) 0f else 1f, motion.center(0f), .001f)
+            assertEquals(if (opening) 1f else 0f, motion.size(motion.duration), .001f)
+            for (i in 0..100) {
+                val t = i * motion.duration / 100
+                assertTrue(motion.alpha(t) in 0f..1f)
+                assertTrue(motion.radius(t) in 0f..1f)
+            }
+        }
+    }
+}

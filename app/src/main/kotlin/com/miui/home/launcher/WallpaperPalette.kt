@@ -1,0 +1,146 @@
+package com.miui.home.launcher
+
+import android.app.WallpaperColors
+import android.app.WallpaperManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.net.Uri
+import android.os.IBinder
+import android.util.Log
+import com.miui.home.HomeApplication
+import com.miui.miwallpaper.IMiuiWallpaperManagerCallback
+import com.miui.miwallpaper.IMiuiWallpaperManagerService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+internal data class WallpaperContrast(
+    val darkText: Boolean? = null,
+    val regions: Map<String, Int> = emptyMap(),
+) {
+    fun statusBar(configuration: Configuration, fallback: Boolean): Boolean {
+        val name = when {
+            configuration.smallestScreenWidthDp < 600 -> "status_bar_rect_small_screen"
+            configuration.orientation == Configuration.ORIENTATION_LANDSCAPE -> "status_bar_rect_landscape"
+            else -> "status_bar_rect"
+        }
+        return when (regions[name] ?: regions["status_bar_rect"]) {
+            0 -> true
+            1 -> false
+            else -> fallback
+        }
+    }
+}
+
+/** A single wallpaper service connection supplies HOME and the public palette provider. */
+internal class WallpaperPalette(private val app: HomeApplication) : ServiceConnection {
+    private val uri = Uri.parse("content://com.miui.launcher.wallpaper.palette")
+    private val contrast = MutableStateFlow(WallpaperContrast())
+    val colors = contrast.asStateFlow()
+    @Volatile private var service: IMiuiWallpaperManagerService? = null
+    private var bound = false
+    private val listener = object : IMiuiWallpaperManagerCallback.Stub() {
+        override fun onWallpaperChanged(colors: WallpaperColors?, type: String?, which: Int) {
+            app.scope.launch {
+                if (which and WallpaperManager.FLAG_SYSTEM != 0) refresh(colors)
+                runCatching { app.contentResolver.notifyChange(uri, null) }
+                    .onFailure { Log.w("HomeWallpaper", "Palette notification failed", it) }
+            }
+        }
+
+        override fun onPartColorComputeComplete(colors: MutableMap<Any?, Any?>?, palette: MutableMap<Any?, Any?>?, which: Int) {
+            if (which and WallpaperManager.FLAG_SYSTEM == 0) return
+            val areas = statusModes(colors)
+            if (areas.isNotEmpty()) app.scope.launch { contrast.value = contrast.value.copy(regions = areas) }
+        }
+
+        override fun onWallpaperFirstFrameRendered(which: Int) = Unit
+        override fun onDrawFrameEnd() = Unit
+    }
+
+    fun start() {
+        if (bound) return
+        val intent = Intent("android.service.wallpaper.WallPaperControllerService").setPackage("com.miui.miwallpaper")
+        bound = runCatching { app.bindService(intent, this, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+    }
+
+    override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+        val controller = IMiuiWallpaperManagerService.Stub.asInterface(binder)
+        service = controller
+        app.scope.launch {
+            if (service !== controller) return@launch
+            val hinged = app.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
+            runCatching { controller.registerWallpaperChangeListener(listener, if (hinged) 15 else 3, app.packageName) }
+                .onFailure { Log.d("HomeWallpaper", "Wallpaper callback unavailable") }
+            refresh()
+        }
+    }
+
+    override fun onServiceDisconnected(name: ComponentName) {
+        service = null
+        contrast.value = WallpaperContrast()
+    }
+
+    override fun onBindingDied(name: ComponentName) {
+        onServiceDisconnected(name)
+        if (!bound) return
+        app.unbindService(this)
+        bound = false
+        start()
+    }
+
+    override fun onNullBinding(name: ComponentName) {
+        onServiceDisconnected(name)
+        if (bound) app.unbindService(this)
+        bound = false
+    }
+
+    private fun statusModes(source: Map<*, *>?): Map<String, Int> = buildMap {
+        source?.forEach { (name, mode) ->
+            if (name is String && name.startsWith("status_bar_rect") && mode is Int && mode in 0..1) put(name, mode)
+        }
+    }
+
+    fun refresh(changed: WallpaperColors? = null) {
+        val controller = service ?: return
+        val system = WallpaperManager.FLAG_SYSTEM
+        val hints = runCatching {
+            if (controller.isMiuiWallpaperComponentUsing(system)) {
+                (changed ?: controller.getMiuiWallpaperColors(system))?.colorHints
+            } else null
+        }.getOrNull()
+        val regions = runCatching { controller.getMiuiLockPartWallpaperIsDeep(system, false, null) }.getOrNull()
+        if (service === controller) {
+            contrast.value = WallpaperContrast(
+                darkText = hints?.let { it and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0 },
+                regions = statusModes(regions),
+            )
+        }
+    }
+
+    fun query(which: Int, rect: String?): String? {
+        val controller = service ?: return null
+        return runCatching {
+            val regions = rect?.let(::parseRegions)
+            val data = controller.getMiuiWallpaperPalette(which, regions != null, regions)
+            if (data == null) "" else JSONObject(data).toString()
+        }.getOrDefault("")
+    }
+
+    // Absent rect requests the global palette. An empty object requests the
+    // ROM's default regions, including the status bar and clock.
+    private fun parseRegions(raw: String): Map<String, Rect> {
+        val obj = JSONObject(raw)
+        return obj.keys().asSequence().associateWith { key ->
+            val bounds = obj.getJSONObject(key)
+            require(bounds.keys().asSequence().all { bounds.get(it) is Int })
+            Rect(bounds.optInt("left"), bounds.optInt("top"), bounds.optInt("right"), bounds.optInt("bottom"))
+        }
+    }
+}

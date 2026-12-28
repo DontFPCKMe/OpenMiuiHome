@@ -1,0 +1,622 @@
+package com.miui.home.recents
+
+import androidx.compose.animation.core.CubicBezierEasing
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+private fun friction(value: Float): Float {
+    val t = value.coerceIn(0f, 1f)
+    return t * (1f - t + t * t / 3f)
+}
+
+internal fun backPull(distanceDp: Float): Float {
+    val amount = distanceDp.coerceAtLeast(0f) / 110f
+    if (amount <= .8f) return amount
+    return .8f + friction((amount - .8f) / 2f)
+}
+
+internal fun shouldCommitBack(distance: Float, density: Float, timeMillis: Long): Boolean =
+    distance > 55f * density || distance >= 20f && distance / timeMillis.coerceAtLeast(1L) > 2f
+
+// The first half of a vertical drag scales the task linearly. Beyond that
+// point the cubic resistance keeps the task's aspect ratio and finger anchor.
+internal fun swipeTaskScale(progress: Float): Float {
+    val distance = 2f * progress.coerceIn(0f, 1f)
+    if (distance <= 1f) return 1f - .6f * distance
+    return 1f - .6f * (1f + friction(distance - 1f))
+}
+
+internal fun padSwipeTaskScale(progress: Float): Float {
+    val distance = progress.coerceAtLeast(0f) / .3f
+    val eased = if (distance < .7f) distance else .7f + 1.5f * friction((distance - .7f) / 1.5f)
+    return 1f - .6f * eased
+}
+
+/** Native dock offsets are measured from the lower edge, before density conversion. */
+internal class PadDockPull(val height: Float, val margin: Float) {
+    val extent = height + margin
+    val hidden = extent + margin
+    val startMovingTask = height + 120f
+    val safeArea = height + 300f
+
+    fun translation(start: Float, distance: Float): Float {
+        val y = start - distance
+        if (y >= 0f) return minOf(y, hidden)
+        val overshoot = 3f * 125f
+        return -overshoot * .5f * friction(-y / overshoot)
+    }
+
+    fun revealOnRelease(translation: Float) = translation < hidden * .5f
+}
+
+// Exact spring solution. Response is the undamped
+// period, so position at time t is independent of the display refresh rate.
+internal class SpringMotion(damping: Double, response: Double) {
+    private val frequency = 2.0 * PI / response
+    private val decay = frequency * damping
+    private val discriminant = decay * decay - frequency * frequency
+    private val rate = sqrt(kotlin.math.abs(discriminant))
+
+    fun impulse(seconds: Float): Float {
+        val t = seconds.toDouble()
+        val impulse = when {
+            rate < 1e-5 -> t * exp(-decay * t)
+            discriminant < 0 -> exp(-decay * t) * sin(rate * t) / rate
+            else -> (exp((-decay + rate) * t) - exp((-decay - rate) * t)) / (2 * rate)
+        }
+        return impulse.toFloat()
+    }
+
+    fun position(seconds: Float, start: Float, end: Float, velocity: Float): Float =
+        start + (end - start) * progress(seconds) + velocity * impulse(seconds)
+
+    fun velocity(seconds: Float, start: Float, end: Float, velocity: Float): Float {
+        val impulse = impulse(seconds)
+        val spring = (frequency * frequency * impulse).toFloat()
+        val drag = (2 * decay * impulse).toFloat()
+        return (end - start) * spring + velocity * (1f - progress(seconds) - drag)
+    }
+
+    /** Integrate one drag frame with the new finger position as the moving equilibrium. */
+    fun follow(seconds: Float, sample: WindowSample, target: WindowPose): WindowSample {
+        if (seconds <= 0f) return sample
+        val origin = sample.pose
+        val speed = sample.velocity
+        val p = progress(seconds)
+        val q = impulse(seconds)
+        val spring = (frequency * frequency * q).toFloat()
+        val damping = 1f - p - (2 * decay * q).toFloat()
+        fun value(from: Float, to: Float, v: Float) = from + (to - from) * p + v * q
+        fun velocity(from: Float, to: Float, v: Float) = (to - from) * spring + v * damping
+        val width = value(origin.width, target.width, speed.width).coerceAtLeast(1f)
+        val height = value(origin.height, target.height, speed.height).coerceAtLeast(1f)
+        val alpha = value(origin.alpha, target.alpha, speed.alpha).coerceIn(0f, 1f)
+        val pose = WindowPose(
+            value(origin.x, target.x, speed.x), value(origin.y, target.y, speed.y),
+            width, height, height / width,
+            origin.cornerRatios.combine(target.cornerRatios, speed.cornerRatios) { from, to, v ->
+                value(from, to, v).coerceIn(0f, .5f)
+            }, alpha,
+        )
+        val vx = velocity(origin.width, target.width, speed.width)
+        val vy = velocity(origin.height, target.height, speed.height)
+        val motion = WindowPose(
+            velocity(origin.x, target.x, speed.x), velocity(origin.y, target.y, speed.y),
+            vx, vy, (vy - pose.ratio * vx) / width,
+            origin.cornerRatios.combine(target.cornerRatios, speed.cornerRatios, ::velocity),
+            if (alpha == 1f) 0f else velocity(origin.alpha, target.alpha, speed.alpha),
+        )
+        val blur = value(sample.blur, 1f, sample.blurVelocity).coerceIn(0f, 1f)
+        return WindowSample(pose, blur, motion, if (blur == 1f) 0f else velocity(sample.blur, 1f, sample.blurVelocity))
+    }
+
+    fun progress(seconds: Float): Float {
+        val t = seconds.toDouble()
+        val remaining = when {
+            rate < 1e-5 -> exp(-decay * t) * (1 + decay * t)
+            discriminant < 0 -> exp(-decay * t) * (cos(rate * t) + decay / rate * sin(rate * t))
+            else -> {
+                val slow = decay - rate
+                val fast = decay + rate
+                (fast * exp(-slow * t) - slow * exp(-fast * t)) / (fast - slow)
+            }
+        }
+        return (1.0 - remaining).toFloat()
+    }
+}
+
+/** A change of destination keeps both the last applied position and its derivative. */
+internal class SpringValue(initial: Float) {
+    var position = initial
+        private set
+    var velocity = 0f
+        private set
+    private var target = initial
+    private lateinit var spring: SpringMotion
+    val settled get() = position == target && velocity == 0f
+
+    fun aim(value: Float, motion: SpringMotion) {
+        target = value.coerceIn(0f, 1f)
+        spring = motion
+    }
+
+    fun advance(seconds: Float) {
+        if (seconds <= 0f || settled) return
+        val next = spring.position(seconds, position, target, velocity)
+        val speed = spring.velocity(seconds, position, target, velocity)
+        if (kotlin.math.abs(next - target) < .0003f && kotlin.math.abs(speed) < .006f) {
+            position = target
+            velocity = 0f
+        } else {
+            position = next.coerceIn(0f, 1f)
+            velocity = if (position == next) speed else 0f
+        }
+    }
+}
+
+// GestureModeHomeWidget tests the current point against the display edge.
+// The horizontal distance is signed: a rightward swipe can still switch apps.
+internal fun leavesHomeHold(bottomDistance: Float, dx: Float) = bottomDistance < 200f && dx < 30f
+
+/** The preview and the workspace blur have separate Folme tracks. Retarget
+ * their live values so the same pointer can reverse a slide-out. */
+internal class HomeHoldMotion(private val inset: Float) {
+    private val horizontal = SpringValue(0f)
+    private val vertical = SpringValue(.5f)
+    private val zoom = SpringValue(1f)
+    private val background = SpringValue(0f)
+    var holding = false
+        private set
+    val left get() = horizontal.position
+    val centerY get() = vertical.position
+    val scale get() = zoom.position
+    val blur get() = background.position
+    val settled get() = horizontal.settled && vertical.settled && zoom.settled && background.settled
+
+    fun aim(fraction: Float, held: Boolean, startX: Float = .5f, x: Float = startX) {
+        holding = held
+        val scale = if (held) swipeTaskScale(fraction) else 1f
+        // DragMath.calcFolmeForHome lengthens the response as the card grows.
+        val spring = if (held) SpringMotion(.90, .20 + .05 * scale) else slideOut
+        val y = 1f - .85f * fraction - scale / 2
+        val taskLeft = maxOf((1f - scale) * .5f, x - startX * scale)
+        horizontal.aim(if (held) taskLeft + inset else 0f, spring)
+        vertical.aim(if (held) .5f + (y - .5f) * fraction else .5f, spring)
+        zoom.aim(scale, spring)
+        background.aim(if (held) 1f else 0f, shade)
+    }
+
+    fun advance(seconds: Float) {
+        horizontal.advance(seconds)
+        vertical.advance(seconds)
+        zoom.advance(seconds)
+        background.advance(seconds)
+    }
+
+    private companion object {
+        val slideOut = SpringMotion(.80, .40)
+        val shade = SpringMotion(.90, .30)
+    }
+}
+
+internal class WallpaperSpring {
+    private val returning = SpringMotion(1.05, .70)
+    private val opening = SpringMotion(1.05, .60)
+    private val dragging = SpringMotion(.95, .30)
+    private val zoom = SpringValue(1f)
+    val position get() = zoom.position
+    val velocity get() = zoom.velocity
+    val settled get() = zoom.settled
+
+    fun aim(target: Float, following: Boolean = false) {
+        val motion = when {
+            following -> dragging
+            target == 1f -> returning
+            else -> opening
+        }
+        zoom.aim(target, motion)
+    }
+
+    fun advance(seconds: Float) = zoom.advance(seconds)
+}
+
+/** The workspace has a single scale and blur, even if several icons are returning. */
+internal class WorkspaceSpring(initialBlur: Float, fromTask: Boolean) {
+    private val depth = SpringValue(if (fromTask) 1f / 3f else initialBlur)
+    private val haze = SpringValue(if (fromTask) 1f else initialBlur)
+    val scale get() = 1f - .15f * depth.position
+    val scaleVelocity get() = -.15f * depth.velocity
+    val blur get() = haze.position
+    val blurVelocity get() = haze.velocity
+    val settled get() = depth.settled && haze.settled
+
+    fun aim(away: Boolean, overview: Boolean = false) {
+        val target = if (away) 1f else 0f
+        if (overview) depth.aim(1f / 3f, overviewScale)
+        else depth.aim(target, appScale)
+        haze.aim(target, if (away) blurIn else blurOut)
+    }
+
+    fun advance(seconds: Float) {
+        depth.advance(seconds)
+        haze.advance(seconds)
+    }
+
+    private companion object {
+        val appScale = SpringMotion(1.2, .50)
+        val overviewScale = SpringMotion(1.0, .50)
+        val blurIn = SpringMotion(.95, .30)
+        val blurOut = SpringMotion(.95, .45)
+    }
+}
+
+internal class TransitionMotion(
+    private val opening: Boolean, relativeY: Float, overview: Boolean = false, private val island: Boolean = false,
+) {
+    private val y = relativeY.toDouble().coerceIn(0.0, 1.0)
+    private val response = .45 + .05 * y
+    private val center = when {
+        overview -> SpringMotion(.88, .36)
+        opening -> SpringMotion(1.1, .30)
+        else -> SpringMotion(.95 - .13 * y, response)
+    }
+    private val dimension = if (opening) center else SpringMotion(.9, response)
+    private val rounding = if (opening) center else SpringMotion(1.0, .375 - .025 * y)
+    private val opacity = if (opening) SpringMotion(1.0, .30) else SpringMotion(1.0, .45)
+    private val background = SpringMotion(.95, if (opening) .30 else .45)
+    val duration = when {
+        overview -> .79f
+        opening -> .55f
+        island -> .82f
+        else -> .92f
+    }
+
+    fun center(t: Float) = amount(center, t)
+    fun size(t: Float) = amount(dimension, t).coerceIn(0f, 1f)
+    fun radius(t: Float) = amount(rounding, t).coerceIn(0f, 1f)
+    fun alpha(t: Float): Float {
+        val progress = amount(opacity, t)
+        return when {
+            opening -> progress.coerceIn(0f, 1f)
+            island -> if (progress < .04f) 0f else progress
+            else -> (progress * 1.48f - .12f).coerceIn(0f, 1f)
+        }
+    }
+
+    fun travel(seconds: Float, from: WindowSample, to: WindowPose, speed: Float = 1f): WindowPose {
+        if (seconds >= duration) return to
+        if (seconds <= 0f) return from.pose
+        val origin = from.pose
+        val motion = from.velocity
+        val scaleTime = dimension.impulse(seconds) * speed
+        val moveTime = center.impulse(seconds) * speed
+        fun progress(value: Float) = if (opening) value else 1f - value
+        val position = progress(center(seconds))
+        val scale = progress(size(seconds))
+        val roundingProgress = progress(radius(seconds))
+        val opacityProgress = progress(alpha(seconds))
+        val width = origin.width + (to.width - origin.width) * scale + motion.width * scaleTime
+        val height = origin.height + (to.height - origin.height) * scale + motion.height * scaleTime
+        val aspect = origin.ratio + (to.ratio - origin.ratio) * roundingProgress +
+            motion.ratio * rounding.impulse(seconds) * speed
+        // The aspect spring constrains the rectangle independently of width
+        // and height. The app and its icon therefore share one silhouette.
+        val ratio = aspect.coerceIn(.08f, 12f)
+        val boxWidth = width.coerceIn(1f, maxOf(origin.width, to.width) * 1.12f)
+        val boxHeight = height.coerceIn(1f, maxOf(origin.height, to.height) * 1.12f)
+        val w = minOf(boxWidth, boxHeight / ratio).coerceAtLeast(1f)
+        val h = minOf(boxHeight, boxWidth * ratio).coerceAtLeast(1f)
+        val cornerTime = rounding.impulse(seconds) * speed
+        val corners = origin.cornerRatios.combine(to.cornerRatios, motion.cornerRatios) { start, end, v ->
+            (start + (end - start) * roundingProgress + v * cornerTime).coerceIn(0f, .5f)
+        }
+        val alpha = origin.alpha + (to.alpha - origin.alpha) * opacityProgress +
+            motion.alpha * opacity.impulse(seconds) * speed
+        return WindowPose(
+            origin.x + (to.x - origin.x) * position + motion.x * moveTime,
+            origin.y + (to.y - origin.y) * position + motion.y * moveTime,
+            w, h, h / w, corners, alpha.coerceIn(0f, 1f),
+        )
+    }
+
+    fun shade(seconds: Float, from: WindowSample): Float {
+        val target = if (opening) 1f else 0f
+        if (seconds >= duration) return target
+        return background.position(seconds, from.blur, target, from.blurVelocity).coerceIn(0f, 1f)
+    }
+
+    private fun amount(spring: SpringMotion, t: Float): Float {
+        val progress = if (t >= duration) 1f else spring.progress(t)
+        return if (opening) progress else 1f - progress
+    }
+}
+
+/** Preserve the order in which the user encountered the cards across consecutive gestures. */
+internal class SwitchHistory {
+    private var order = emptyList<Int>()
+    private var current = -1
+    private var lastSwitch = 0L
+
+    fun begin(ids: List<Int>, fromHome: Boolean, now: Long) {
+        val source = if (fromHome) -1 else ids.firstOrNull() ?: -1
+        val continuing = source >= 0 && source == current && now - lastSwitch < 5500L
+        order = if (continuing) order.filter { it in ids } + ids.filterNot { it in order } else ids
+        current = source
+    }
+
+    fun offset(taskId: Int) = order.indexOf(taskId) - order.indexOf(current)
+
+    fun neighbor(rightward: Boolean): Int? {
+        val index = order.indexOf(current)
+        return order.getOrNull(if (rightward) index + 1 else index - 1)
+    }
+
+    fun switched(id: Int, now: Long) {
+        current = id
+        lastSwitch = now
+    }
+
+    fun reset() {
+        order = emptyList()
+        current = -1
+        lastSwitch = 0L
+    }
+}
+
+/** PadGridCalculator lays out columns from the end edge, filling each column top to bottom. */
+internal class PadTaskGrid(
+    val width: Float,
+    height: Float,
+    unit: Float,
+    statusBar: Int,
+    navigationBar: Int,
+    single: Boolean,
+) {
+    private val portrait = height >= width
+    private val available = (height - statusBar).coerceAtLeast(1f)
+    private val spacing = available * if (portrait) .048f else .036f
+    val rows = if (single) 1 else 2
+    val header = 42.67f * unit
+    val gap = width * if (portrait) .04f else .026f
+    // Size the content in the inset task bounds, then scale the full snapshot
+    // about that same center. The gesture line is part of the snapshot.
+    private val content = ((available * (1f - .10f - .22f) - spacing) / 2f - header)
+        .coerceAtLeast(1f) * if (single) 1.1f else 1f
+    val scale = (content / (height - navigationBar).coerceAtLeast(1f)).coerceAtMost(1f)
+    val cardWidth = width * scale
+    val cardHeight = height * scale
+    private val overhang = (cardHeight - content) / 2f
+    val rowGap = (spacing - 2f * overhang).coerceAtLeast(0f)
+    val top = (statusBar + available * (if (single) .268f else .10f) - overhang).coerceAtLeast(0f)
+    val bottom = (height - top - rows * (header + cardHeight) - (rows - 1) * rowGap).coerceAtLeast(0f)
+    val start = if (single) (width - cardWidth) / 2 else width * if (portrait) .053f else .031f
+    val end = if (single) start else width * if (portrait) .053f else .034f
+    val radius = 20f * unit
+
+    fun left(index: Int) = width - end - cardWidth - index / rows * (cardWidth + gap)
+    fun imageTop(index: Int) = top + header + index % rows * (cardHeight + header + rowGap)
+}
+
+/** Shared by the Shell leash and Compose so the card does not jump at handoff. */
+internal class RecentLayout(
+    style: String?, val width: Float, val height: Float, val unit: Float, buttons: Boolean = false,
+    val pad: PadTaskGrid? = null,
+) {
+    val stack = pad == null && style == "stack"
+    val vertical = pad == null && style == "vertical"
+    private val landscape = width > height
+    private val wide = minOf(width, height) >= 600f * unit
+    val columns = if (wide) 3 else 2
+    val header = pad?.header ?: (37f * unit)
+    private val keyStack = buttons && stack && !wide && !landscape
+    val scale = when {
+        pad != null -> pad.scale
+        keyStack -> .68f
+        vertical -> if (wide) .313f else .434f
+        stack -> when {
+            wide -> .65f
+            landscape -> .5f
+            else -> .7f
+        }
+        wide -> .387f
+        landscape -> .48f
+        else -> .544f
+    }
+    val cardWidth = width * scale
+    val cardHeight = height * scale
+
+    // _resolveCardGap and calcuCardOffsetY are evaluated in the unscaled
+    // task list. After the group's scale the gap is 12 launcher dp per slot.
+    fun dragGap(slot: Int) = 12f * unit * slot
+
+    fun dragOffsetY(slot: Int, fraction: Float): Float {
+        val progress = fraction.coerceIn(0f, 1f)
+        return if (stack || vertical) (9f + 18f * slot) * progress * unit
+        else 110f * progress * progress * progress * unit
+    }
+
+    val gap = (width - columns * cardWidth) / (columns + 1)
+    val rowGap = if (wide || landscape) header * .6f else header
+    fun bottom(count: Int): Float {
+        if (count <= columns) return 0f
+        return (cardHeight + header) * (if (landscape) .5f else .4f) + rowGap
+    }
+
+    val stride = if (stack) cardWidth else cardWidth + 15f * unit
+    val centerY = height * when {
+        stack && wide -> .48f
+        landscape -> .45f
+        keyStack -> .485f
+        stack -> .5f
+        wide -> .499f
+        else -> .52f
+    }
+
+    private val compact = wide || landscape
+    private val perspective = if (compact) 8f * .75714284f else 8f
+    private val step = if (compact) .11f else .125f
+    // The key bar insets the card but preserves the stack's vanishing point.
+    private val perspectiveScale = if (keyStack) .7f else scale
+    private val baseline = (1f - perspectiveScale) * .5f + .087064676f * (perspective / 8f)
+    private val origin = ln(baseline) / perspective
+
+    fun top(count: Int): Float {
+        val ratio = when {
+            count <= columns -> .62f
+            wide -> .582f
+            landscape -> .506f
+            else -> .56f
+        }
+        return (cardHeight + header) * ratio + rowGap
+    }
+
+    fun firstPage(fromHome: Boolean, count: Int): Int =
+        if (fromHome || vertical || pad != null || count < 2) 0 else 1
+
+    // The stack fans out faster when pulled from its narrow, exposed edge.
+    fun dragPage(start: Float, downX: Float, x: Float, lastPage: Int): Float {
+        val gain = if (stack) {
+            (1.8f - .6f * downX / width) * (1f + .5f * exp(-2f * x / width))
+        } else 1f
+        val page = start + (x - downX) * gain / stride
+        val bounded = page.coerceIn(0f, lastPage.toFloat())
+        val excess = page - bounded
+        if (excess == 0f) return page
+        val amount = (abs(excess) / overscrollRange).coerceAtMost(1f)
+        return bounded + sign(excess) * overscroll.transform(amount) * overscrollRange
+    }
+
+    fun depth(index: Float, page: Float, count: Int): Float {
+        if (!stack) return 0f
+        val extra = (if (compact) .9f else .15f) * page.coerceIn(0f, 1f) *
+            ((count + 1f - page) / 3f).coerceIn(0f, 1f)
+        return origin + step * (page + extra - index)
+    }
+
+    fun titleAlpha(depth: Float): Float = 1f - when {
+        wide -> (-depth - .17f) * 16f
+        landscape -> (-depth - .2f) * 20f
+        else -> (-depth - .2f) * 12f
+    }.coerceIn(0f, 1f)
+
+    fun magnification(depth: Float) = 1f + depth * .2f
+
+    fun shift(index: Float, page: Float, depth: Float): Float {
+        if (!stack) return (page - index) * stride
+        return (exp(depth * perspective) - baseline) * width * magnification(depth)
+    }
+
+    private companion object {
+        const val overscrollRange = 7f / 3f
+        val overscroll = CubicBezierEasing(.2f, .175f, .25f, .3f)
+    }
+}
+
+/** Predict the free fling, snap its endpoint, then fit the decay to that endpoint. */
+internal class RecentFling(layout: RecentLayout, private val start: Float, pixelsPerSecond: Float, lastPage: Int) {
+    private val speed = if (layout.stack) pixelsPerSecond * 2f else pixelsPerSecond
+    private val minimumSpeed = 45f
+    private val decelerate = abs(speed) >= 1000f && start in 0f..lastPage.toFloat()
+    private val projection = if (decelerate) (speed - sign(speed) * minimumSpeed) / 4.2f else 0f
+    val target = (start + projection / layout.stride).roundToInt().coerceIn(0, lastPage).toFloat()
+    val velocity = speed / layout.stride
+    private val travel = (target - start) * layout.stride
+    private val rate = if (travel * speed > 0f && decelerate) (abs(speed) - minimumSpeed) / abs(travel) else 0f
+    val duration = if (rate > 0f) ln(abs(speed) / minimumSpeed) / rate else 0f
+
+    fun position(seconds: Float): Float {
+        if (seconds >= duration) return target
+        return start + velocity * (1f - exp(-rate * seconds)) / rate
+    }
+}
+
+/** GestureTouchEventTracker moves its pivot through a 444 px cubic range.
+ * The follower closes one quarter of the remaining distance every 16 ms.
+ * Keep the coordinates physical, as the original converts each threshold
+ * and coordinate by the same display density.
+ */
+internal class GestureTail {
+    private var pivotX = 0f
+    private var pivotY = 0f
+    private var x = 0f
+    private var y = 0f
+    private var response = 0f
+    var nextSample = 0L
+        private set
+    // Internally Y grows upward. checkAxisGap uses positive screen Y.
+    val verticalGap get() = y - pivotY
+
+    fun reset(time: Long) {
+        pivotX = 0f
+        pivotY = 0f
+        x = 0f
+        y = 0f
+        nextSample = time + 16L
+    }
+
+    fun move(time: Long, dx: Float, screenY: Float, height: Int) {
+        advance(time - 1)
+        updatePivot(dx, screenY, height)
+    }
+
+    fun updatePivot(dx: Float, screenY: Float, height: Int) {
+        pivotX = dx * .5f
+        val remaining = (screenY / height.coerceAtLeast(1)).coerceIn(0f, 1f)
+        pivotY = 444f * (1f - remaining * remaining * remaining)
+        response = 3f * 444f * remaining * remaining / height.coerceAtLeast(1)
+    }
+
+    fun advance(time: Long) {
+        if (time < nextSample) return
+        val ticks = (time - nextSample) / 16L + 1L
+        val step = if (ticks == 1L) .25f else 1f - Math.pow(.75, ticks.toDouble()).toFloat()
+        x += (pivotX - x) * step
+        y += (pivotY - y) * step
+        nextSample += ticks * 16L
+    }
+
+    fun settled(): Boolean {
+        val dx = pivotX - x
+        return dx * dx + verticalGap * verticalGap < GAP * GAP
+    }
+
+    /** _actionUpHomeHold uses the signed pivot-to-tail gap for a downward
+     * flick. A short reversal can have a high velocity and still be normal. */
+    fun releaseHomeHold(distance: Float, safeArea: Float, upSpeed: Float, sideSpeed: Float, tablet: Boolean): Boolean {
+        if (distance < safeArea || verticalGap > GAP) return false
+        val fastUp = verticalGap < -GAP && upSpeed > abs(sideSpeed) * (if (tablet) .3f else .8f) &&
+            upSpeed * upSpeed + sideSpeed * sideSpeed > 500f * 500f
+        return !fastUp
+    }
+
+    // With batched input a timer can run ahead of the next MOVE. At a
+    // steady speed the follower trails the cubic pivot by three samples.
+    fun trackingFast(speed: Float) = speed * response * 3f * 16f >= GAP
+
+    private companion object {
+        const val GAP = 25f
+    }
+}
+
+internal fun entersOverview(distanceDp: Float, velocityDpPerSecond: Float, elapsedMs: Long, paused: Boolean,
+    fromHome: Boolean = false): Boolean {
+    if (distanceDp < 56f || velocityDpPerSecond < -360f) return false
+    if (paused) return true
+    if (distanceDp < 80f || elapsedMs < (if (fromHome) 240 else 115)) return false
+    // Batched receivers occasionally get UP without a recent velocity sample.
+    // A fast flick must not turn into a hold when that estimate falls to zero.
+    val averageSpeed = distanceDp * 1000f / elapsedMs
+    if (elapsedMs < 300 && averageSpeed > 650f) return false
+    val speed = when {
+        velocityDpPerSecond <= 1f || velocityDpPerSecond > averageSpeed * 2f -> averageSpeed
+        else -> velocityDpPerSecond * .65f + averageSpeed * .35f
+    }
+    return speed <= 500f || elapsedMs >= 560
+}

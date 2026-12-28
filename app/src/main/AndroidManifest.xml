@@ -1,0 +1,584 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
+        <package android:name="com.miui.home" />
+        <package android:name="com.miui.personalassistant" />
+        <package android:name="com.android.quicksearchbox" />
+        <package android:name="com.miui.weather2" />
+    </queries>
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="com.miui.weather2.permission.WRITE_DB" />
+
+    <application
+        android:name=".HomeApplication"
+        android:allowBackup="true"
+        android:backupAgent=".launcher.backup.LauncherBackupAgent"
+        android:fullBackupOnly="true"
+        android:directBootAware="true"
+        android:enableOnBackInvokedCallback="true"
+        android:hardwareAccelerated="true"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:resizeableActivity="true"
+        android:supportsRtl="true"
+        android:theme="@style/HomeTheme">
+        <uses-library android:name="com.miui.system" android:required="false" />
+        <meta-data android:name="miui.screenOrientation" android:value="1.unspecified,2.portrait,3.unspecified" />
+        <meta-data android:name="miui.supportFlipFullScreen" android:value="1" />
+        <meta-data android:name="supportPABlur" android:value="true" />
+        <meta-data android:name="support_mixed_content_picker_version" android:value="1" />
+        <meta-data android:name="miui.home.settings.simplified" android:value="true" />
+        <meta-data android:name="synShortcut" android:value="true" />
+        <meta-data android:name="support_new_home_new_dynamic_effect" android:value="true" />
+        <meta-data android:name="supportStackWidget" android:value="true" />
+        <meta-data android:name="supportUsingFolderGlassStyleApi" android:value="true" />
+        <meta-data android:name="auto_density" android:value="true" />
+        <meta-data android:name="multiFingerGestureAdaptationGameToolbox" android:value="1" />
+        <meta-data android:name="support_parse_folder2x2_9" android:value="true" />
+        <meta-data android:name="support_remove_own_widgets" android:value="true" />
+        <meta-data android:name="supportServiceDelivery" android:value="true" />
+        <meta-data android:name="supportPaidWidget" android:value="true" />
+        <meta-data android:name="supportOperationIconV2" android:value="true" />
+        <meta-data android:name="supportSplitDividerBgV2" android:value="true" />
+        <meta-data android:name="support_mishow_cloud_layout" android:value="true" />
+        <meta-data android:name="support_transmit_gesture_state_by_content_provider" android:value="true" />
+        <meta-data android:name="support_overlay_window_handle_gesture" android:value="true" />
+        <meta-data android:name="support_download_progress_by_content_provider" android:value="true" />
+        <meta-data android:name="miui.home.supportMiuiPin" android:value="true" />
+        <meta-data android:name="miuiwidget.global.compat.version" android:value="1" />
+        <meta-data android:name="com.miui.wallpaper.version_to_wallpaper" android:value="1" />
+        <meta-data android:name="ignore_rro_relaunch" android:value="true" />
+        <activity
+            android:name=".launcher.Launcher"
+            android:resizeableActivity="true"
+            android:clearTaskOnLaunch="true"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resumeWhilePausing="true"
+            android:stateNotNeeded="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <action android:name="android.intent.action.SHOW_WORK_APPS" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.MONKEY" />
+                <category android:name="android.intent.category.LAUNCHER_APP" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".launcher.SecondaryDisplayLauncher"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.SECONDARY_HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name=".launcher.LockAdmin"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true"
+            android:label="@string/double_tap">
+            <meta-data android:name="android.app.device_admin" android:resource="@xml/lock_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name=".settings.AboutActivity"
+            android:exported="false"
+            android:label="@string/about"
+            android:theme="@style/SettingsTheme" />
+        <activity
+            android:name=".settings.MiuiHomeSettingActivity"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:exported="true"
+            android:label="@string/home_settings"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.Setting" />
+                <action android:name="com.mi.android.globallauncher.Setting" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".settings.IconCustomizeActivity"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustPan"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/icon_settings"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.ICON_CUSTOMIZE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".settings.SearchSettingsActivity"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/search_settings"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.SEARCH_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".settings.AllAppsSettingsActivity"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/mode"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.ALL_APPS_SETTINGS" />
+                <action android:name="${applicationId}.action.LAUNCHER_SLIDEUP_SETTING" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".settings.AllHideAppActivity"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/hidden_apps"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.settings.action.ALL_HIDE_APP_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".settings.AllDeleteAppActivity"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/restore_apps"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.settings.action.DELETED_SYSTEM_APPS_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".launcher.allapps.settings.DrawerBackgroundActivity"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/drawer_bg"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.DRAWER_COLOR_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".launcher.allapps.settings.CategorySettingActivity"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/drawer_cats"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.CATEGORY_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name=".model.core.LauncherProvider"
+            android:authorities="${applicationId}.launcher.settings"
+            android:exported="true"
+            android:readPermission="com.android.launcher.permission.READ_SETTINGS"
+            android:writePermission="com.android.launcher.permission.WRITE_SETTINGS" />
+        <activity
+            android:name=".recents.RecentsActivity"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize"
+            android:screenOrientation="portrait"
+            android:resumeWhilePausing="true"
+            android:resizeableActivity="false"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:taskAffinity="" />
+        <service
+            android:name="com.rust.hyper_launcher.recents.TouchInteractionService"
+            android:enabled="true"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE">
+            <intent-filter>
+                <action android:name="android.intent.action.QUICKSTEP_SERVICE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".recents.settings.NavigationBarTypeActivity"
+            android:configChanges="navigation|screenLayout|uiMode|screenSize|smallestScreenSize|assetsPaths"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/system_navigation"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.navigation_bar_type_settings" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".recents.settings.NavigationPositionActivity"
+            android:configChanges="screenLayout|screenSize|smallestScreenSize"
+            android:exported="true"
+            android:label="@string/nav_position"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.navigation_position" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".recents.settings.TaskStackViewLayoutStyleActivity"
+            android:configChanges="mcc|mnc|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:screenOrientation="portrait"
+            android:exported="true"
+            android:label="@string/recents_style"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.recents.task_stack_view_layout_style" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".recents.settings.GestureTutorialSettingActivity"
+            android:screenOrientation="unspecified"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="false"
+            android:exported="true"
+            android:label="@string/gesture_tutorial"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="${applicationId}.action.gesture_tutorial_pad" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".recents.settings.GestureTutorialProvisionActivity"
+            android:screenOrientation="unspecified"
+            android:exported="true"
+            android:label="@string/gesture_tutorial"
+            android:launchMode="singleTop"
+            android:theme="@style/SettingsTheme">
+        </activity>
+        <activity
+            android:name="com.android.systemui.fsgesture.HomeDemoAct"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:exported="true"
+            android:label="@string/gesture_tutorial"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="com.miui.systemui.fsgesture.home" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.android.systemui.fsgesture.FsGestureBackDemoActivity"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:exported="true"
+            android:label="@string/gesture_tutorial"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="com.miui.systemui.fsgesture.back" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.android.systemui.fsgesture.AppQuickSwitchActivity"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:exported="true"
+            android:label="@string/gesture_tutorial"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="com.miui.systemui.fsgesture.quick_switch" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.android.systemui.fsgesture.DemoIntroduceAct"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:exported="true"
+            android:label="@string/gesture_tutorial"
+            android:theme="@style/SettingsTheme">
+            <intent-filter>
+                <action android:name="com.miui.systemui.fsgesture.introduce" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.android.systemui.fsgesture.DemoFinishAct"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:exported="true"
+            android:label="@string/gesture_tutorial"
+            android:theme="@style/SettingsTheme">
+        </activity>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+        <provider
+            android:name=".model.core.CategoryProvider"
+            android:authorities="${applicationId}.launcher.category"
+            android:exported="true" />
+        <provider
+            android:name=".model.core.russia.AppStatusProvider"
+            android:authorities="${applicationId}.launcher.status"
+            android:exported="false" />
+        <provider
+            android:name=".model.core.russia.SearchWidgetReplaceProvider"
+            android:authorities="${applicationId}.launcher.search"
+            android:readPermission="com.android.launcher.permission.READ_SETTINGS"
+            android:exported="true" />
+        <!-- HideAppProvider checks caller identity on each mutating entry point. -->
+        <provider
+            android:name=".launcher.HideAppProvider"
+            android:authorities="${applicationId}.app.hide"
+            android:readPermission="com.android.launcher.permission.READ_SETTINGS"
+            android:exported="true" />
+        <provider
+            android:name=".launcher.badge.BadgeContentProvider"
+            android:authorities="${applicationId}.launcher.badge"
+            android:exported="true" />
+        <provider
+            android:name=".launcher.bigicon.IconSizeProvider"
+            android:authorities="${applicationId}.launcher.bigicon.iconsize"
+            android:exported="true" />
+        <provider
+            android:name="com.miui.maml.MamlProvider"
+            android:authorities="${applicationId}.maml_provider"
+            android:permission="miui.permission.USE_INTERNAL_GENERAL_API"
+            android:exported="true" />
+        <provider
+            android:name=".launcher.SearchBarStyleDataProvider"
+            android:authorities="${applicationId}.search.styleData"
+            android:readPermission="com.android.launcher.permission.READ_SETTINGS"
+            android:writePermission="com.android.launcher.permission.WRITE_SETTINGS"
+            android:exported="true" />
+        <provider
+            android:name=".launcher.LauncherDownloadStateProvider"
+            android:authorities="${applicationId}.launcher.download"
+            android:writePermission="com.android.launcher.permission.WRITE_SETTINGS"
+            android:exported="true" />
+        <provider
+            android:name=".launcher.WallpaperPaletteProvider"
+            android:authorities="${paletteAuthority}"
+            android:exported="true" />
+        <provider
+            android:name=".recents.AppHandleGestureProvider"
+            android:authorities="${applicationId}.gesture.provider"
+            android:writePermission="com.android.launcher.permission.WRITE_SETTINGS"
+            android:exported="true" />
+        <provider
+            android:name=".recents.WindowVisibilityProvider"
+            android:authorities="${applicationId}.gesture.enableState"
+            android:writePermission="com.android.launcher.permission.WRITE_SETTINGS"
+            android:exported="true" />
+        <provider
+            android:name=".settings.SettingsSearchProvider"
+            android:multiprocess="false"
+            android:authorities="${applicationId}.settings.SettingsSearchProvider"
+            android:grantUriPermissions="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="miui.intent.action.SETTINGS_SEARCH_PROVIDER" />
+            </intent-filter>
+        </provider>
+        <provider
+            android:name=".provider.DumpLogProvider"
+            android:authorities="${applicationId}.provider.bugreport"
+            android:permission="com.miui.bugreport.permission.DUMP_CACHED_LOG"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.miui.bugreport.intent.ACTION_DUMP_CACHED_LOG" />
+            </intent-filter>
+        </provider>
+        <provider
+            android:name=".actionclient.AIActionProvider"
+            android:enabled="true"
+            android:authorities="${applicationId}"
+            android:readPermission="hyperos.permission.READ_AIACTION"
+            android:writePermission="hyperos.permission.READ_AIACTION"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="hyperos.action.AIACTION_PROVIDER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </provider>
+        <service
+            android:name=".launcher.badge.BadgeListener"
+            android:exported="false"
+            android:label="@string/notification_badges"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".launcher.AddItemActivity"
+            android:showForAllUsers="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/HomeTheme">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+                <action android:name="android.content.pm.action.CONFIRM_PIN_APPWIDGET" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".safemode.SafeLauncher"
+            android:configChanges="mcc|mnc|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="false"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":safe_mode"
+            android:taskAffinity="safe.mode" />
+        <receiver
+            android:name=".launcher.InstallShortcutReceiver"
+            android:permission="com.android.launcher.permission.INSTALL_SHORTCUT"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.android.launcher.action.INSTALL_SHORTCUT" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".launcher.UninstallShortcutReceiver"
+            android:permission="com.miui.home.launcher.permission.UNINSTALL_SHORTCUT"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.launcher.action.UNINSTALL_SHORTCUT" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".launcher.InstallWidgetReceiver"
+            android:permission="com.miui.home.launcher.permission.INSTALL_WIDGET"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.launcher.action.INSTALL_WIDGET" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".launcher.UninstallWidgetReceiver"
+            android:permission="com.miui.home.launcher.permission.UNINSTALL_WIDGET"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.launcher.action.UNINSTALL_WIDGET" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".launcher.MiShowReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.xiaomi.mihomemanager.clearMiuiHome" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".launcher.IconReorganizeMonitor"
+            android:permission="miui.permission.USE_INTERNAL_GENERAL_API"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.action.CLEAR_BACKUP" />
+                <action android:name="${applicationId}.action.RESET_HOME" />
+                <action android:name="${applicationId}.action.AUTO_FILL_CURRENT" />
+                <action android:name="${applicationId}.action.AUTO_FILL_ALL" />
+                <action android:name="${applicationId}.action.AUTO_FOLDER_ALL" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".launcher.cloudbackup.BackupRestoreHomeService"
+            android:permission="miui.permission.USE_INTERNAL_GENERAL_API"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.action.BACKUP_HOME" />
+                <action android:name="${applicationId}.action.RESTORE_HOME" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".isolate.provision.SetupWizardCompletedService"
+            android:enabled="true"
+            android:permission="com.miui.home.permission.SETUP_WIZARD_COMPLETED"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="${applicationId}.isolate.provision.ACTION_BIND_SETUP_SERVICE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".miclaw.LauncherToolService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.aios.osbot.action.APP_TOOL_PROVIDER" />
+            </intent-filter>
+            <meta-data android:name="app_tools_summary" android:value="@string/home_tools_summary" />
+        </service>
+        <service
+            android:name="androidx.appfunctions.service.PlatformAppFunctionService"
+            android:enabled="@bool/app_functions_enabled"
+            tools:targetApi="36"
+            android:exported="true"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService" />
+            </intent-filter>
+            <property android:name="android.app.appfunctions" android:value="appfunctions.xml" />
+            <property android:name="android.app.appfunctions.v2" android:value="app_functions_v2.xml" />
+        </service>
+        <service
+            android:name=".launcher.osmosis.OsmosisSourceService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.grpc.action.BIND" />
+                <data android:scheme="grpc" android:host="" android:path="/com.google.osmigration.systemappapi.SourceService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".launcher.osmosis.OsmosisTargetService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.grpc.action.BIND" />
+                <data android:scheme="grpc" android:host="" android:path="/com.google.osmigration.systemappapi.TargetService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

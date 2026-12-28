@@ -1,0 +1,170 @@
+{
+  "type": "urn:aiot-spec-v3:com.mi.phones:device:phones:0:1.0",
+  "description": "Home",
+  "protocol-version": "3.0",
+  "class": "MiPhone",
+  "dynamic": 0,
+  "ddfid": 10551298,
+  "modules": [
+    {
+      "iid": 1,
+      "type": "urn:aiot-spec-v3:com.mi.phones:module:[com.miui.home]:0:1.0",
+      "description": "Launcher",
+      "name": "com.miui.home",
+      "services": [
+        {
+          "iid": 1,
+          "type": "urn:aiot-spec-v3:com.mi.phones:service:[com.miui.home/miuihome]:0:1.0",
+          "description": "Home settings",
+          "name": "miuihome",
+          "actions": [
+            {
+              "iid": 1,
+              "type": "urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/settings-open]:0:1.0",
+              "description": "打开桌面设置",
+              "in": [],
+              "out": [
+                {
+                  "name": "status",
+                  "description": "执行结果",
+                  "format": "int32",
+                  "value-list": [
+                    {
+                      "value": 0,
+                      "description": "成功"
+                    },
+                    {
+                      "value": -1,
+                      "description": "失败"
+                    },
+                    {
+                      "value": -10,
+                      "description": "已打开此页面"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "iid": 2,
+              "type": "urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/PA-settings-open]:0:1.0",
+              "description": "打开负一屏设置",
+              "in": [],
+              "out": [
+                {
+                  "name": "status",
+                  "description": "执行结果",
+                  "format": "int32",
+                  "value-list": [
+                    {
+                      "value": 0,
+                      "description": "成功"
+                    },
+                    {
+                      "value": -1,
+                      "description": "失败"
+                    },
+                    {
+                      "value": -10,
+                      "description": "已打开此页面"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "iid": 3,
+              "type": "urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/PA-toggle]:0:1.0",
+              "description": "切换负一屏",
+              "in": [
+                {
+                  "name": "enable",
+                  "description": "是否开启负一屏",
+                  "format": "boolean"
+                }
+              ],
+              "out": [
+                {
+                  "name": "status",
+                  "description": "执行结果",
+                  "format": "int32",
+                  "value-list": [
+                    {
+                      "value": 0,
+                      "description": "成功"
+                    },
+                    {
+                      "value": -1,
+                      "description": "失败"
+                    },
+                    {
+                      "value": -11,
+                      "description": "负一屏已开启"
+                    },
+                    {
+                      "value": -12,
+                      "description": "负一屏已关闭"
+                    }
+                  ]
+                },
+                {
+                  "name": "result",
+                  "format": "boolean",
+                  "description": "负一屏开关",
+                  "value-list": [
+                    {
+                      "value": true,
+                      "description": "开启"
+                    },
+                    {
+                      "value": false,
+                      "description": "关闭"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "iid": 4,
+              "type": "urn:aiot-spec-v3:com.mi.phones:action:[com.miui.home/miuihome/PA-query]:0:1.0",
+              "description": "查看负一屏开关状态",
+              "in": [],
+              "out": [
+                {
+                  "name": "status",
+                  "description": "执行结果",
+                  "format": "int32",
+                  "value-list": [
+                    {
+                      "value": 0,
+                      "description": "成功"
+                    },
+                    {
+                      "value": -1,
+                      "description": "失败"
+                    }
+                  ]
+                },
+                {
+                  "name": "result",
+                  "format": "boolean",
+                  "description": "负一屏开关",
+                  "value-list": [
+                    {
+                      "value": true,
+                      "description": "开启"
+                    },
+                    {
+                      "value": false,
+                      "description": "关闭"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
