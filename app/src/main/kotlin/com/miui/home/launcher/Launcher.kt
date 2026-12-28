@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentSender
 import android.content.SharedPreferences
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import com.miui.home.model.Preference
@@ -34,6 +35,8 @@ import com.miui.home.home
 import com.miui.home.model.AppEntry
 import com.miui.home.model.Item
 import com.miui.home.model.ItemType
+import com.miui.home.model.isLauncherTablet
+import com.miui.home.model.foldableDevice
 import com.miui.home.model.parsedIntent
 import com.miui.home.model.secondPackage
 import com.miui.home.model.horizontalSplit
@@ -70,6 +73,7 @@ open class Launcher : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updateHomeOrientation(resources.configuration, isInMultiWindowMode)
         enableWallpaperEdges()
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         widgets.restore(savedInstanceState)
@@ -164,8 +168,23 @@ open class Launcher : ComponentActivity() {
         super.onDetachedFromWindow()
     }
 
+    private fun updateHomeOrientation(config: Configuration, multiWindow: Boolean) {
+        if (!primary || isLauncherTablet()) return
+        val largeFold = config.smallestScreenWidthDp >= 600 &&
+            (foldableDevice || packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE))
+        val orientation = if (multiWindow || largeFold) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (requestedOrientation != orientation) requestedOrientation = orientation
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateHomeOrientation(newConfig, isInMultiWindowMode)
+    }
+
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        updateHomeOrientation(newConfig, isInMultiWindowMode)
         assistant.multiWindow(isInMultiWindowMode, newConfig)
         search.multiWindow(isInMultiWindowMode, newConfig)
     }
