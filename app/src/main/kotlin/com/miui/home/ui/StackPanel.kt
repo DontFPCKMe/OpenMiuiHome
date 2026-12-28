@@ -195,12 +195,13 @@ private fun StackContent(
             val position by animateFloatAsState(order.indexOf(member).toFloat(), spring(.85f, 420f), label = "Stack slot")
             // Distant cards must sit behind their nearer neighbour. Only
             // invalidate the layout when a card actually crosses an edge.
-            val depthOrder by remember(viewport, member.id, panel, index) {
+            val depthOrder by remember(viewport, member.id, panel, index, members.size) {
                 derivedStateOf {
                     val edge = viewport.overflow(position * step - scroll)
+                    val slot = position.roundToInt()
                     when {
-                        edge > 0f -> -1f - index
-                        edge < 0f -> (index - members.size).toFloat()
+                        edge > 0f -> -1f - slot
+                        edge < 0f -> (slot - members.size).toFloat()
                         else -> 0f
                     }
                 }
@@ -240,7 +241,7 @@ private fun StackContent(
                     (frame.captured - frame.opacity) + targetAlpha * frame.opacity
                 val sigma = (pickup?.blurSigma ?: 0f) * (frame.captured - frame.blur) +
                     (depth * .03f).coerceAtMost(100f) * frame.blur
-                if (alpha > 0f) stackBlur(sigma, metrics.unit, extend = true)
+                if (alpha > 0f) stackBlur(sigma, metrics.unit)
             }) {
                 Box(Modifier.fillMaxSize().clip(RoundedRectangle(workspaceRadius(stack, width, height)))) {
                     StackWidgetContent(ui, member, width, height, now, weather)

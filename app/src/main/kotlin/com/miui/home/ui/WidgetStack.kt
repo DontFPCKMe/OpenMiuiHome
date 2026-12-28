@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.GraphicsLayerScope
@@ -136,7 +137,15 @@ internal data class StackPose(
     val scale: Float = 1f,
     val blurSigma: Float = 0f,
     val opacity: Float = 1f,
-)
+) {
+    fun toward(end: StackPose, progress: Float): StackPose {
+        if (progress <= 0f) return this
+        if (progress >= 1f) return end
+        fun mix(a: Float, b: Float) = a + (b - a) * progress
+        return StackPose(mix(x, end.x), mix(y, end.y), mix(tilt, end.tilt),
+            mix(scale, end.scale), mix(blurSigma, end.blurSigma), mix(opacity, end.opacity))
+    }
+}
 
 /** WidgetStackLayoutStrategyFactory supplies the two exposed layers in
  * launcher units. The other members stay at the collapsed style. */
@@ -187,10 +196,10 @@ internal enum class StackLayout(
 
 // Map the launcher blur value through the Miuix blur scale, then convert the
 // Gaussian sigma to the radius consumed by HWUI. Allow a three-sigma fringe.
-internal fun GraphicsLayerScope.stackBlur(blur: Float, unit: Float, extend: Boolean) {
+internal fun GraphicsLayerScope.stackBlur(blur: Float, unit: Float) {
     val sigma = blur * unit * .45f
     if (sigma <= .5f) return
-    if (extend) outsets = LayerOutsets(((3f * sigma + 1f) / density).dp)
+    outsets = LayerOutsets(((3f * sigma + 1f) / density).dp)
     setHomeBlur((sigma - .5f) * sqrt(3f) / density)
 }
 
@@ -263,6 +272,8 @@ private class StackSwipe(
         private set
     var departing by mutableStateOf<Long?>(null)
         private set
+    var transfer by mutableFloatStateOf(0f)
+        private set
     private var collapse: Job? = null
     private var animation: Job? = null
 
@@ -282,6 +293,7 @@ private class StackSwipe(
             offset = Offset(-offset.x * .72f, offset.y * if (offset.y < 0f) .12f else -.8f)
         }
         departing = null
+        transfer = 0f
         exposed = true
     }
 
@@ -317,21 +329,18 @@ private class StackSwipe(
             while (elapsed < duration) {
                 elapsed = (withFrameNanos { it } - start) / 1_000_000_000f
                 offset = initial * (1f - spring.progress(elapsed)) + carry * spring.impulse(elapsed)
+                if (step != 0) transfer = spring.progress(elapsed).coerceIn(0f, 1f)
             }
             offset = Offset.Zero
             departing = null
+            transfer = 0f
             scheduleCollapse()
         }
     }
 
     fun depth(id: Long): Int = ((ids.indexOf(id) - ids.indexOf(first)) * direction).mod(ids.size)
 
-    fun layer(id: Long): Int = when {
-        id == departing -> 0
-        id == first && departing != null -> 1
-        departing != null -> 2
-        else -> depth(id)
-    }
+    fun previousDepth(rank: Int) = if (departing == null) rank else (rank + 1) % ids.size
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -470,13 +479,14 @@ internal fun WidgetStack(
                 val last = if (swipe.exposed) 3 else 2
                 if (rank > last && !outgoing) continue
                 key(member.id) {
-                    val depth by animateFloatAsState(rank.coerceAtMost(2).toFloat(), spring(.87f, 490f), label = "Stack depth")
-                    val z = if (outgoing) -3f else -rank.toFloat()
+                    val z = -rank.toFloat()
                     val touch = if (rank == 0) Modifier else Modifier.clearAndSetSemantics {}
-                    val pose by remember(swipe, member.id, cardHeight, screenWidth, screenHeight, width, unit, layout) {
+                    val pose by remember(swipe, member.id, rank, cardHeight, screenWidth, screenHeight, width, unit, layout) {
                         derivedStateOf {
-                            stackPose(swipe.offset, depth * spread, swipe.layer(member.id), cardWidth,
+                            fun at(layer: Int) = stackPose(swipe.offset, layer * spread, layer, cardWidth,
                                 cardHeight, screenHeight, unit, screenWidth, layout)
+                            val previous = swipe.previousDepth(rank)
+                            if (previous == rank) at(rank) else at(previous).toward(at(rank), swipe.transfer)
                         }
                     }
                     Box(Modifier.fillMaxSize().zIndex(z).graphicsLayer {
@@ -486,14 +496,11 @@ internal fun WidgetStack(
                         rotationZ = frame.tilt
                         scaleX = frame.scale
                         scaleY = scaleX
-                        alpha = if (rank == 0 || outgoing) 1f else frame.opacity * spread.coerceIn(0f, 1f)
-                        clip = true
-                        this.shape = shape
-                    }.graphicsLayer {
-                        // Blur the contents inside the silhouette, including the
-                        // returning card while its successor moves to the front.
-                        stackBlur(pose.blurSigma, unit, extend = false)
-                    }.then(touch)) {
+                        alpha = frame.opacity * if (rank == 0) 1f else spread.coerceIn(0f, 1f)
+                        // Mask the card first. The returning layer's blur must
+                        // extend beyond its rounded outline as it moves behind.
+                        if (alpha > 0f) stackBlur(frame.blurSigma, unit)
+                    }.clip(shape).then(touch)) {
                         // The swipe changes the live front before persistence completes.
                         StackWidgetContent(ui, member, width, height, now, weather, visible = rank == 0)
                     }
