@@ -65,6 +65,17 @@ APK 输出到 `app/build/outputs/apk/` 下的对应变体目录。
 
 优先保证 HyperOS 原版功能。第三方增强与可选主题通过独立接入点扩展桌面。提交前请阅读[贡献指南](CONTRIBUTING.md)和[架构约定](AGENTS.md)，在 PR 中说明原版回归情况及 AI 工具的使用情况。
 
+## 开源致谢
+
+感谢以下开源项目的作者、维护者和每一位贡献者。OpenMiuiHome 的许多细节都离不开你们的工作。
+
+- [Miuix](https://github.com/compose-miuix-ui/miuix) 为桌面设置提供了 HyperOS 风格的界面组件、偏好设置项、玻璃材质和图标。
+- [Kyant](https://github.com/Kyant0) 的 [Shapes](https://github.com/Kyant0/Shapes) 和 [Capsule](https://github.com/Kyant0/Capsule) 让文件夹、最近任务卡片和搜索栏拥有平滑的连续圆角。
+- [Kotlin](https://github.com/JetBrains/kotlin) 和 [AndroidX](https://github.com/androidx/androidx) 是项目的开发基础。桌面界面与手势交互使用 Jetpack Compose，图标取色使用 Palette。
+- [Lottie for Android](https://github.com/airbnb/lottie-android) 和 [AndroidSVG](https://github.com/BigBadaboom/androidsvg) 分别用于播放矢量动画和渲染 SVG 插图。
+- [gRPC Java](https://github.com/grpc/grpc-java) 的 Binder 传输层和 [Protocol Buffers](https://github.com/protocolbuffers/protobuf) 支持桌面布局迁移时的跨进程通信与数据读写。
+- [JUnit 4](https://github.com/junit-team/junit4) 用于验证桌面布局、手势和动画逻辑。
+
 ## 许可证
 
 项目代码采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。应用内可通过「桌面设置 → 关于 → 开源许可证」离线查阅全文。
