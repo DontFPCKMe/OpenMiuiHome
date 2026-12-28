@@ -1,0 +1,45 @@
+name: 主题提案
+description: 提议新增可切换的主题，或调整主题的布局、材质、组件和动效。
+title: "[主题] "
+labels: [enhancement]
+body:
+  - type: input
+    id: theme
+    attributes:
+      label: 主题名称与设计参考
+      placeholder: 例如使用 Glasmio 实现的 iOS 风格主题
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 涉及范围
+      multiple: true
+      options:
+        - 设置页与组件
+        - 桌面网格与 Dock
+        - 图标、文件夹与小组件
+        - 壁纸、玻璃与高光
+        - 应用启动、退出与最近任务
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 主题启用后的表现
+      description: 请描述具体页面和操作。涉及动画时，请说明连续操作、反向手势或中途打断时的预期效果。
+    validations:
+      required: true
+  - type: textarea
+    id: fallback
+    attributes:
+      label: 切回 HyperOS 或主题不可用时
+      description: 请说明如何保留原版功能和用户数据。例如新网格放不下已有小组件时，期望如何处理？
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考资料与实现建议
+      description: 可附公开链接、示意图或录屏。如需引入第三方库或素材，请注明来源和许可证。

@@ -2,7 +2,7 @@
 
 用 Kotlin、Jetpack Compose 和 AGSL 重写的 HyperOS 桌面。界面采用 Miuix Glass、Miuix Icons 和 Kyant 连续圆角，窗口动画通过 Android 原生接口与系统手势联动。
 
-[下载预发布版](https://github.com/NEORUAA/OpenMiuiHome/releases/tag/prerelease) · [反馈问题](https://github.com/NEORUAA/OpenMiuiHome/issues) · [查看许可证](LICENSE)
+[下载预发布版](https://github.com/NEORUAA/OpenMiuiHome/releases/tag/prerelease) · [提交 Issue](https://github.com/NEORUAA/OpenMiuiHome/issues/new/choose) · [查看许可证](LICENSE)
 
 ## 效果演示
 

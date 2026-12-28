@@ -1,0 +1,64 @@
+name: 问题反馈与原版差异
+description: 报告崩溃、功能缺失、交互异常、性能退化或与 HyperOS 原版的差异。
+title: "[问题] "
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: OpenMiuiHome 版本
+      description: 可从「桌面设置 → 关于」查看。使用滚动预发布版时，请附 APK 文件名或提交号。
+    validations:
+      required: true
+  - type: dropdown
+    id: variant
+    attributes:
+      label: 安装版本
+      options:
+        - 系统版（com.miui.home）
+        - 独立版（io.github.neoruaa.openhome）
+        - 不确定
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 设备与系统版本
+      placeholder: 设备型号、HyperOS 完整版本号、Android 版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从哪个页面开始？哪些操作会触发问题？请注明复现频率和相关设置。
+      placeholder: |
+        1. 使用全面屏手势，从竖屏桌面打开横屏应用。
+        2. 从手势条上滑并停留，震动后松手。
+        3. 点击刚才的任务卡片。每次都能复现。
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际表现
+      description: 请说明问题发生在哪一步，以及对使用的影响。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期表现或原版对照
+      description: 如果做过对照，请附原版桌面版本和相同操作下的表现。若是回归，请注明最后正常的版本。
+    validations:
+      required: true
+  - type: textarea
+    id: extensions
+    attributes:
+      label: 主题与第三方模块
+      description: 若启用了其他主题、增强功能或系统模块，请列出名称及切回默认配置后的表现。
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 截图、录屏或日志
+      description: 动画问题请尽量保留从起手到结束的完整过程。上传前请遮挡私人内容、通知、账号和设备标识。
