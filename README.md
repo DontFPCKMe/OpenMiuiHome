@@ -4,6 +4,16 @@
 
 [下载预发布版](https://github.com/NEORUAA/OpenMiuiHome/releases/tag/prerelease) · [反馈问题](https://github.com/NEORUAA/OpenMiuiHome/issues) · [查看许可证](LICENSE)
 
+## 效果演示
+
+<p align="center">
+  <a href="docs/media/showcase.mp4"><img src="docs/media/preview.webp" width="23%" alt="手机桌面完整演示，点击查看原始录屏"></a>
+  <a href="docs/media/pad-home.webp"><img src="docs/media/pad-home.webp" width="34%" alt="平板桌面、小组件、文件夹与 Dock"></a>
+  <a href="docs/media/pad-settings.webp"><img src="docs/media/pad-settings.webp" width="34%" alt="平板系统设置中的 OpenMiuiHome 关于页"></a>
+</p>
+
+[原始录屏（36 秒 · 1220 × 2656 · MP4）](docs/media/showcase.mp4) · [平板桌面](docs/media/pad-home.webp) · [平板设置](docs/media/pad-settings.webp)
+
 ## 功能
 
 - **桌面**　分页、抽屉、文件夹、图标布局、搜索、负一屏和双指编辑。
