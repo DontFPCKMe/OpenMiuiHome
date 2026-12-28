@@ -106,7 +106,8 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
         CompositionLocalProvider(LocalHomeInk provides if (darkText) Color.Black else Color.White) {
             if (wallpaper) {
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
-                val image = wallpaperImage()
+                val wallpaperImage = wallpaperSample(fullSize = true)
+                val image = wallpaperImage?.bitmap
                 val sampled = if (image == null) null else rememberLayerBackdrop { drawWallpaper(image) }
                 val panel = rememberLayerBackdrop { if (image != null) drawWallpaper(image) }
                 CompositionLocalProvider(LocalPanelBackdrop provides panel, LocalGlassBackdrop provides sampled,
@@ -116,14 +117,15 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                             Spacer(Modifier.fillMaxSize().layerBackdrop(sampled))
                         }
                         if (image != null && contrast?.blurred != true) {
-                            // Remote transitions can reparent the wallpaper a frame before the task.
-                            // Keep the same sample behind Home through the compositor handoff.
+                            // A static MIUI image can be newer than the system wallpaper surface.
+                            // Keep the same image through the compositor handoff.
                             val motion = context.home.transitions.motion
                             val wallpaperMotion = context.home.wallpaperMotion
                             val overview = context.home.overviewMotion
-                            val cover by remember(motion, wallpaperMotion, overview) {
+                            val cover by remember(motion, wallpaperMotion, overview, wallpaperImage.staticHome) {
                                 derivedStateOf {
-                                    motion.animating || overview.inline || overview.homePull > 0f || wallpaperMotion.needsCover
+                                    (wallpaperImage.staticHome && !wallpaperMotion.scrolling) ||
+                                        motion.animating || overview.inline || overview.homePull > 0f || wallpaperMotion.needsCover
                                 }
                             }
                             val coverage by animateFloatAsState(if (cover) 1f else 0f,

@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import android.util.Log
 import com.miui.home.HomeApplication
@@ -21,6 +22,7 @@ import com.miui.miwallpaper.IMiuiWallpaperManagerCallback
 import com.miui.miwallpaper.IMiuiWallpaperManagerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -50,16 +52,32 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
     private var observingEffects = false
     private val effectObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            previewChanges.update { it + 1 }
             app.scope.launch { refresh() }
         }
     }
     private val uri = Uri.parse("content://com.miui.launcher.wallpaper.palette")
     private val contrast = MutableStateFlow(WallpaperContrast())
     val colors = contrast.asStateFlow()
+    // A new wallpaper can have exactly the same contrast and region hints.
+    private val previewChanges = MutableStateFlow(0L)
+    val previewRevision = previewChanges.asStateFlow()
+
+    fun openPreview(which: Int): ParcelFileDescriptor? = runCatching {
+        val controller = service ?: return null
+        if (controller.isMiuiWallpaperComponentUsing(which)) controller.getMiuiWallpaperPreview(which) else null
+    }.getOrNull()
+
+    fun isStaticImage(which: Int): Boolean = runCatching {
+        service?.getMiuiWallpaperType(which) == "image" &&
+            Settings.Secure.getInt(app.contentResolver, "wallpaper_effect_type_$which", 0) == 0
+    }.getOrDefault(false)
+
     @Volatile private var service: IMiuiWallpaperManagerService? = null
     private var bound = false
     private val listener = object : IMiuiWallpaperManagerCallback.Stub() {
         override fun onWallpaperChanged(colors: WallpaperColors?, type: String?, which: Int) {
+            if (which and HOME_SCREENS != 0) previewChanges.update { it + 1 }
             app.scope.launch {
                 if (which and WallpaperManager.FLAG_SYSTEM != 0) refresh(colors)
                 runCatching { app.contentResolver.notifyChange(uri, null) }
@@ -74,6 +92,7 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
         }
 
         override fun onWallpaperFirstFrameRendered(which: Int) {
+            if (which and HOME_SCREENS != 0) previewChanges.update { it + 1 }
             if (which and WallpaperManager.FLAG_SYSTEM != 0) app.scope.launch { refresh() }
         }
         override fun onDrawFrameEnd() = Unit
@@ -98,12 +117,14 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
             val hinged = app.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
             runCatching { controller.registerWallpaperChangeListener(listener, if (hinged) 15 else 3, app.packageName) }
                 .onFailure { Log.d("HomeWallpaper", "Wallpaper callback unavailable") }
+            previewChanges.update { it + 1 }
             refresh()
         }
     }
 
     override fun onServiceDisconnected(name: ComponentName) {
         service = null
+        previewChanges.update { it + 1 }
         contrast.value = WallpaperContrast(blurred = blurEffectSelected())
     }
 
@@ -119,6 +140,11 @@ internal class WallpaperPalette(private val app: HomeApplication) : ServiceConne
         onServiceDisconnected(name)
         if (bound) app.unbindService(this)
         bound = false
+    }
+
+    companion object {
+        const val COVER_HOME = 4
+        private const val HOME_SCREENS = WallpaperManager.FLAG_SYSTEM or COVER_HOME
     }
 
     private fun statusModes(source: Map<*, *>?): Map<String, Int> = buildMap {

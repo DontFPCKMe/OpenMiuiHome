@@ -4,6 +4,7 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
+import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
@@ -17,6 +18,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +39,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import com.miui.home.BuildConfig
+import com.miui.home.home
+import com.miui.home.launcher.WallpaperPalette
+import com.miui.home.model.foldableDevice
 import kotlin.math.roundToInt
 
 /** The system compositor samples the current wallpaper, including live wallpapers. */
@@ -117,11 +123,20 @@ internal fun WallpaperSample(source: LayerBackdrop, radiusDp: () -> Float, under
     }
 }
 
+internal data class WallpaperImage(val bitmap: ImageBitmap, val staticHome: Boolean)
+
+@Composable
+internal fun wallpaperImage(): ImageBitmap? = wallpaperSample(fullSize = false)?.bitmap
+
 /** A bounded sample for refraction. Live wallpapers stay on the compositor path. */
 @Composable
-internal fun wallpaperImage(): ImageBitmap? {
+internal fun wallpaperSample(fullSize: Boolean): WallpaperImage? {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(WallpaperManager::class.java) }
+    val palette = context.home.wallpaperPalette
+    val previewRevision by palette.previewRevision.collectAsStateWithLifecycle()
+    val which = if (foldableDevice && LocalConfiguration.current.smallestScreenWidthDp < 600)
+        WallpaperPalette.COVER_HOME else WallpaperManager.FLAG_SYSTEM
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(manager) {
         val listener = WallpaperManager.OnColorsChangedListener { _, which ->
@@ -130,10 +145,17 @@ internal fun wallpaperImage(): ImageBitmap? {
         manager.addOnColorsChangedListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
         onDispose { manager.removeOnColorsChangedListener(listener) }
     }
-    val image by produceState<ImageBitmap?>(null, context, revision) {
+    val image by produceState<WallpaperImage?>(null, context, which, revision, previewRevision, fullSize) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 if (manager.wallpaperInfo != null) return@runCatching null
+                // Personalization can update the MIUI image without replacing Android's cropped file.
+                palette.openPreview(which)?.use { file ->
+                    val staticHome = fullSize && palette.isStaticImage(which)
+                    decodeWallpaper(file, staticHome)?.let {
+                        return@runCatching WallpaperImage(it, staticHome)
+                    }
+                }
                 if (context.checkSelfPermission(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED &&
                     context.checkSelfPermission("android.permission.READ_WALLPAPER_INTERNAL") !=
@@ -141,21 +163,26 @@ internal fun wallpaperImage(): ImageBitmap? {
                 // Standalone has neither system permission and uses the live backdrop above.
                 @android.annotation.SuppressLint("MissingPermission")
                 val wallpaper = manager.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)
-                wallpaper?.use { file ->
-                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, options)
-                    if (options.outHeight < 1 || options.outWidth < 1) return@use null
-                    options.inJustDecodeBounds = false
-                    options.inSampleSize = 1
-                    while (maxOf(options.outHeight, options.outWidth) / options.inSampleSize > 1792) {
-                        options.inSampleSize *= 2
-                    }
-                    BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, options)?.asImageBitmap()
-                }
+                wallpaper?.use { decodeWallpaper(it, false) }?.let { WallpaperImage(it, false) }
             }.getOrNull()
         }
     }
     return image
+}
+
+private fun decodeWallpaper(file: ParcelFileDescriptor, fullSize: Boolean): ImageBitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, options)
+    if (options.outHeight < 1 || options.outWidth < 1) return null
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    val limit = if (fullSize) 4096 else 1792
+    val pixels = options.outWidth.toLong() * options.outHeight
+    while (maxOf(options.outHeight, options.outWidth) / options.inSampleSize > limit ||
+        pixels / options.inSampleSize / options.inSampleSize > 5_000_000L) {
+        options.inSampleSize *= 2
+    }
+    return BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, options)?.asImageBitmap()
 }
 
 internal fun DrawScope.drawWallpaper(image: ImageBitmap) {
