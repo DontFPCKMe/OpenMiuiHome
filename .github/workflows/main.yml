@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     outputs:
-      apk: ${{ steps.sign.outputs.apk }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,6 +60,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           echo "apk=$apk" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
+        id: upload
         if: steps.sign.outputs.apk != ''
         with:
           path: ${{ steps.sign.outputs.apk }}
@@ -78,8 +79,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.build.outputs.apk }}
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: release
+          merge-multiple: true
           skip-decompress: true
       - name: Publish only the current main commit
         id: rolling
@@ -92,6 +94,12 @@ jobs:
           if [[ "$GITHUB_SHA" != "$head_sha" ]]; then
             echo "Skipping a superseded build"
             exit 0
+          fi
+          shopt -s nullglob
+          files=(release/*.apk)
+          if [[ ${#files[@]} -ne 1 || ! -f "${files[0]}" || ! -s "${files[0]}" ]]; then
+            echo "::error::Expected one non-empty APK in release/"
+            exit 1
           fi
           exists=$(gh api "$repo/git/matching-refs/tags/prerelease" --jq 'any(.[]; .ref == "refs/tags/prerelease")')
           if [[ "$exists" == true ]]; then
@@ -106,7 +114,7 @@ jobs:
           name: OpenMiuiHome Prerelease
           commit: ${{ github.sha }}
           body: "构建自 [${{ github.sha }}](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})"
-          artifacts: release/${{ needs.build.outputs.apk }}
+          artifacts: release/*.apk
           artifactContentType: application/vnd.android.package-archive
           artifactErrorsFailBuild: true
           prerelease: true
