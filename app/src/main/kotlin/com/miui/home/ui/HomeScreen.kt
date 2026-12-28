@@ -527,13 +527,17 @@ private fun WorkspaceSurface(
     val handoff = if (routePageDrag) Modifier.then(fling.observe()).scrollable(
         pager, Orientation.Horizontal, reverseDirection = direction > 0f, flingBehavior = fling,
     ) else Modifier
+    val sceneScale = { minOf(layer.scale, overview.homeScale, 1f - .05f * overviewProgress.coerceIn(0f, 1f)) }
+    // A folder samples the desktop behind it. Keep its filter in window
+    // coordinates and transform the two content layers independently.
+    val fixedBackdrop = showingFolder != null || showEditPanel
     Box(Modifier.fillMaxSize().then(gestures).then(handoff).graphicsLayer {
         val progress = if (sceneBlur) 0f else backgroundBlur()
         setHomeBlur(22f * progress)
         alpha = (1f - .55f * progress) * (activity.userPresent?.opacity ?: 1f)
-        scaleX = minOf(layer.scale, overview.homeScale, 1f - .05f * overviewProgress.coerceIn(0f, 1f))
+        scaleX = if (fixedBackdrop) 1f else sceneScale()
         scaleY = scaleX
-    }.sceneSource(sceneBlur) { backgroundBlur() >= .25f }) {
+    }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
         Box(Modifier.fillMaxSize().then(menuSample).graphicsLayer {
             val foreground = if (ui.menuAnchor != null) 16f else 19f
@@ -550,8 +554,8 @@ private fun WorkspaceSurface(
             translationX = if (translateOverlay) direction * progress * size.width else 0f
             val overlayScale = if (overlayMode == Blur.BLACK) 1f - .1f * progress else 1f
             // ScreenLayerGetXController maps the desktop track from .95 to 1.
-            scaleX = if (metrics.tablet && !metrics.laptop) overlayScale * (1f - .05f * folderMotion.backdrop)
-                else overlayScale
+            val folderScale = if (metrics.tablet && !metrics.laptop) 1f - .05f * folderMotion.backdrop else 1f
+            scaleX = overlayScale * folderScale * if (fixedBackdrop) sceneScale() else 1f
             scaleY = scaleX
         }) {
             HorizontalPager(
@@ -608,14 +612,14 @@ private fun WorkspaceSurface(
                 SceneBlurLayer(Modifier.fillMaxSize(), { folderMotion.backdrop }, SceneFilter.Folder, metrics.unit) {
                     nativeBlur = false
                 }
-            }
+            } else FolderShade(folderMotion)
             key(showingFolder.id) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     setHomeBlur(19f * menuBlur)
-                    scaleX = zoom.scale
+                    scaleX = zoom.scale * sceneScale()
                     scaleY = scaleX
                 }) {
-                    FolderSurface(ui, showingFolder, state, catalog, metrics, folderMotion, folderFilter)
+                    FolderSurface(ui, showingFolder, state, catalog, metrics, folderMotion)
                 }
             }
         }

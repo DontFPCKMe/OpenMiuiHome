@@ -369,7 +369,10 @@ internal fun LaptopApps(
             }
             if (space.screens.size > 1) Indicator(ui, active, metrics, pager, 0)
         }
-        visibleFolder?.let { FolderSurface(ui, it, active, catalog, metrics, motion) }
+        visibleFolder?.let {
+            FolderShade(motion)
+            FolderSurface(ui, it, active, catalog, metrics, motion)
+        }
         ui.menuAnchor?.let { key(it.id) { ShortcutMenu(ui, it, catalog) } }
         ui.customize?.takeIf { it.isFolder }?.let { item ->
             FolderEditor(ui, item, catalog) { folderPage = it }

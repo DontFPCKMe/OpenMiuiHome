@@ -223,10 +223,15 @@ class FolderDropZone(
 }
 
 @Composable
+internal fun FolderShade(motion: FolderMotion) {
+    val shade = if (LocalHomeInk.current == Color.Black) Color(0xFF353535) else Color.Black
+    Spacer(Modifier.fillMaxSize().drawBehind { drawRect(shade.copy(alpha = .085f * motion.backdrop)) })
+}
+
+@Composable
 internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, catalog: Catalog, metrics: Geometry,
-    motion: FolderMotion, filtered: Boolean = false) {
+    motion: FolderMotion) {
     val children = rememberVisibleChildren(state, catalog, folder.id)
-    val ink = LocalHomeInk.current
     val source = remember(folder.id, metrics.size) {
         val slot = if (ui.editing) null else ui.workspaceBounds(folder)
         (slot ?: ui.bounds[folder.id])?.takeIf { !it.isEmpty && it.center.x in 0f..metrics.size.width.toFloat() }
@@ -410,12 +415,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                 }
             }) { _, amount -> drag += amount }
         }
-    Box(Modifier.fillMaxSize().onPlaced { zone.surface = it }.drawBehind {
-        if (!filtered) {
-            val shade = if (ink == Color.Black) Color(0xFF353535) else Color.Black
-            drawRect(shade.copy(alpha = .085f * motion.backdrop))
-        }
-    }.then(input), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().onPlaced { zone.surface = it }.then(input), contentAlignment = Alignment.Center) {
         if (source != null && slots != null && moving == null) {
             val plate = Modifier.align(Alignment.TopStart).at(source, metrics).graphicsLayer {
                 val fraction = motion.plate
