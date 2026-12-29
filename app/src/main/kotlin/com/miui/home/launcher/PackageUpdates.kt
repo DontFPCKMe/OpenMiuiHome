@@ -97,7 +97,9 @@ class PackageUpdates(private val app: HomeApplication) : BroadcastReceiver() {
 
     @Suppress("DEPRECATION") // A single key carries either a scalar value or a batch on different store versions.
     override fun onReceive(context: Context, intent: Intent) {
-        val system = sentFromUid == Process.SYSTEM_UID || sentFromUid == Process.myUid()
+        val senderUid = sentFromUidCompat
+        val system = senderUid == Process.SYSTEM_UID || senderUid == Process.myUid()
+        val sender = sentFromPackageCompat ?: miuiIntentSender(intent)
         when (intent.action) {
             AppWidgetManager.ACTION_APPWIDGET_HOST_RESTORED -> {
                 if (intent.getIntExtra(AppWidgetManager.EXTRA_HOST_ID, -1) != 1024) return
@@ -123,7 +125,7 @@ class PackageUpdates(private val app: HomeApplication) : BroadcastReceiver() {
                 val statuses = values["android.intent.extra.update_progress_status"]
                 val titles = values["android.intent.extra.update_application_progress_title"]
                 val icons = values["android.intent.extra.update_application_progress_icon_uri"]
-                val owner = values.getString("com.miui.home.extra.server_name") ?: sentFromPackage
+                val owner = values.getString("com.miui.home.extra.server_name") ?: sender
                 fun field(source: Any?, index: Int): String? = when (source) {
                     is String -> source.takeIf { index == 0 }
                     is Array<*> -> source.getOrNull(index) as? String
@@ -147,7 +149,6 @@ class PackageUpdates(private val app: HomeApplication) : BroadcastReceiver() {
                 app.updateProgress(batch, owner, names, uris)
             }
             BADGE, CLEAR, BADGE_ALLOWED -> {
-                val sender = sentFromPackage ?: runCatching { miuiSender?.invoke(intent) as? String }.getOrNull()
                 val systemUi = sender == "com.android.systemui"
                 if (intent.action == BADGE_ALLOWED) {
                     if (!system && !systemUi) return
@@ -172,7 +173,7 @@ class PackageUpdates(private val app: HomeApplication) : BroadcastReceiver() {
                 }
                 if (!app.badgeStore.accepts(pkg)) app.badgeStore.setCount(pkg, app.apps.serial(owner), count)
             }
-            THEME, HD_ICONS -> if (system || sentFromPackage in setOf("com.xiaomi.market", "com.android.thememanager")) {
+            THEME, HD_ICONS -> if (system || sender in setOf("com.xiaomi.market", "com.android.thememanager")) {
                 app.initialize()
             }
         }
@@ -182,7 +183,6 @@ class PackageUpdates(private val app: HomeApplication) : BroadcastReceiver() {
         private const val PROGRESS = "miui.intent.action.APPLICATION_PROGRESS_UPDATE"
         private const val BADGE = "android.intent.action.APPLICATION_MESSAGE_UPDATE"
         private const val BADGE_ALLOWED = "com.android.systemui.CAN_SHOW_BADGE"
-        private val miuiSender by lazy { runCatching { Intent::class.java.getMethod("getSender") }.getOrNull() }
         private const val CLEAR = "action_home_clear_application_message"
         private const val HD_ICONS = "com.xiaomi.market.ACTION_HD_ICON_UPDATE"
         private const val THEME = "miui.intent.action.THEME_CHANGED"

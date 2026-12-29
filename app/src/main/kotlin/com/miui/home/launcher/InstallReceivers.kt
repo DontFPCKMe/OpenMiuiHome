@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
 
 abstract class InstallReceiver : BroadcastReceiver() {
     final override fun onReceive(context: Context, intent: Intent) {
-        val sender = sentFromPackage
-        val uid = sentFromUid
+        val sender = sentFromPackageCompat
+        val uid = sentFromUidCompat
         val result = goAsync()
         context.home.scope.launch {
             try {

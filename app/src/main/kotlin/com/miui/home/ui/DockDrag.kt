@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.Rect
+import android.os.Build
 import android.util.Log
 import android.view.View
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -72,7 +73,11 @@ internal fun View.startDockDrag(
         .putExtra("miui.intent.extra.BAR_CLOSE_RECT", closed)
         .putExtra("miui.intent.extra.ICON_RECT", icon)
         .putExtra("miui.intent.extra.ICON_DRAG_CALLER", 1)
-    val item = ClipData.Item.Builder().setIntent(data).setIntentSender(pending.intentSender).build()
+    val item = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        ClipData.Item.Builder().setIntent(data).setIntentSender(pending.intentSender).build()
+    } else {
+        ClipData.Item(data)
+    }
     val clip = ClipData(app.title, arrayOf("application/vnd.android.activity"), item)
     val shadow = object : View.DragShadowBuilder(this) {
         override fun onProvideShadowMetrics(size: Point, touch: Point) {

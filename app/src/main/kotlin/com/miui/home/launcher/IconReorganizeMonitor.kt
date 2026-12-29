@@ -194,9 +194,16 @@ class MiShowReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != "com.xiaomi.mihomemanager.clearMiuiHome") return
         val manager = context.packageManager
-        if (sentFromUid != android.os.Process.SYSTEM_UID &&
-            manager.getPackagesForUid(sentFromUid)?.contains("com.xiaomi.mihomemanager") != true) return
-        if (manager.checkSignatures(sentFromUid, android.os.Process.SYSTEM_UID) != PackageManager.SIGNATURE_MATCH) return
+        val senderUid = sentFromUidCompat
+        val legacySender = if (senderUid < 0) miuiIntentSender(intent) else null
+        if (senderUid != android.os.Process.SYSTEM_UID &&
+            manager.getPackagesForUid(senderUid)?.contains("com.xiaomi.mihomemanager") != true &&
+            legacySender != "com.xiaomi.mihomemanager") return
+        val legacyUid = legacySender?.let { packageName ->
+            runCatching { manager.getApplicationInfo(packageName, 0).uid }.getOrNull()
+        } ?: -1
+        val verifiedUid = if (senderUid >= 0) senderUid else legacyUid
+        if (verifiedUid < 0 || manager.checkSignatures(verifiedUid, android.os.Process.SYSTEM_UID) != PackageManager.SIGNATURE_MATCH) return
         val app = context.home
         val pending = goAsync()
         app.scope.launch {
