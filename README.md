@@ -55,7 +55,7 @@ APK 输出到 `app/build/outputs/apk/` 下的对应变体目录。
 | `OPENMIUIHOME_STORE_PASSWORD` | `KEY_STORE_PASSWORD` | 密钥库密码 |
 | `OPENMIUIHOME_KEY_PASSWORD` | `KEY_PASSWORD` | 私钥密码，默认与密钥库密码一致 |
 
-项目发布证书的 SHA-256 指纹为 `A6:E4:3B:E5:25:1F:05:3E:D5:E0:5F:E2:50:83:88:2C:31:77:C0:FC:2A:C0:B7:BC:BB:59:EB:8E:C8:81:59:C9`。
+本分支使用独立的项目证书签名，与 HyperOS 官方桌面及上游证书均不相同。当前证书的 SHA-256 指纹为 `A8:9A:26:E9:5D:AE:E9:31:D5:0E:1E:40:E0:97:97:0A:2F:E8:62:22:B6:18:E4:98:00:87:8C:E2:5A:07:2A:9F`；后续版本必须继续使用同一证书签名，才能覆盖升级。
 
 ### 滚动预发布
 

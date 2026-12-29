@@ -128,9 +128,11 @@ class SystemPreferences(private val app: HomeApplication) {
     fun observe() {
         if (BuildConfig.FLAVOR != "system") return
         val visibility = Uri.parse("content://com.miui.securitycenter.provider/update_privacyapps_icon")
-        resolver.registerContentObserver(visibility, true, object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) = app.initialize()
-        })
+        runCatching {
+            resolver.registerContentObserver(visibility, true, object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) = app.initialize()
+            })
+        }.onFailure { Log.d("OpenHome", "Security app visibility updates unavailable") }
         for (key in keys + listOf(MONOCHROME, MONOCHROME_COLOR)) {
             val uri = when (key) {
                 ShortcutVisibility.KEY -> Settings.Secure.getUriFor(key)
