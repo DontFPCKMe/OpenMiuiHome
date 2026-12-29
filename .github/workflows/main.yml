@@ -32,9 +32,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Test and build
         run: ./gradlew :app:testSystemDebugUnitTest :app:compileStandaloneDebugKotlin :app:assembleSystemRelease
+      - name: Check signing configuration
+        id: signing
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SIGNING_ALIAS: ${{ secrets.ALIAS }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$SIGNING_KEY" && -n "$KEY_STORE_PASSWORD" && -n "$KEY_PASSWORD" && -n "$SIGNING_ALIAS" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets are not configured; skipping APK signing and prerelease publication."
+          fi
       - name: Sign and verify system APK
         id: sign
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.signing.outputs.enabled == 'true'
         shell: bash
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
@@ -69,7 +85,7 @@ jobs:
 
   prerelease:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.outputs.artifact_id != ''
     runs-on: ubuntu-latest
     concurrency:
       group: openmiuihome-rolling-prerelease
