@@ -34,10 +34,11 @@ android {
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.miui.home"
-        minSdk = 35
+        minSdk = 33
         targetSdk = 36
         versionCode = providers.gradleProperty("home.versionCode").orNull?.toInt() ?: 801031383
         versionName = "8.01.03.1383-open"

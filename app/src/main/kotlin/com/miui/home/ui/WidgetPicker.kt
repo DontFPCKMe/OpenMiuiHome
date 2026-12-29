@@ -17,6 +17,7 @@ import com.miui.home.widget.homeSpan
 import top.yukonga.miuix.kmp.basic.TextButton
 import kotlin.math.roundToInt
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -233,6 +234,7 @@ private suspend fun loadWidgetPreview(
     val category = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
     val remote = withContext(Dispatchers.IO) {
         runCatching {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return@runCatching null
             if (info.generatedPreviewCategories and category == 0) null
             else AppWidgetManager.getInstance(context).getWidgetPreview(info.provider, info.profile, category)
         }.getOrNull()
